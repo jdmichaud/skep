@@ -542,6 +542,11 @@ The API is in [include/skep.h](../include/skep.h).
   be read on the spot, and the last report is often what a client wants.
   In memory only: saving them would write a file on every report, for
   values the devices send again within the hour.
+  - Forgotten when the network goes down, as when the dongle is
+    unplugged: nothing says they still hold, and a client would show
+    them as current. Not chosen: keeping them with their time, for each
+    client to judge, which a status bar or a widget on D-Bus, where
+    readings have no time, cannot.
   - So that there are values from the start, skepd reads devices for
     the readings it has none of: all of them once the network is up,
     those that do not sleep first, and a device once it is set up. At

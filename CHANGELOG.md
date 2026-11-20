@@ -7,6 +7,12 @@ publishes the section of each released version as its release notes.
 
 ## [Unreleased]
 
+### Changed
+
+- skepd forgets the devices' last readings when the network goes down,
+  as when the dongle is unplugged, rather than give them as current:
+  they come back as devices report or are read once it is up again.
+
 ## [0.1.2] - 2026-11-18
 
 ### Added

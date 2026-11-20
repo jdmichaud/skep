@@ -62,7 +62,8 @@ to drive the terminal, nor to forge lines.
 	The readings of the device, or those named: the last value it reported
 	or was read for, and how long ago. It answers at once, even for a device
 	that sleeps. After skepd starts, a device that sleeps has no values until
-	it wakes up, which can take minutes.
+	it wakes up, which can take minutes; and no device has any while the
+	network is down, as when the dongle is unplugged.
 
 *rename* _device_ [_name_]
 	Give the device a name, or forget its name without one.

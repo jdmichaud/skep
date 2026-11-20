@@ -2,6 +2,9 @@
 //! with the devices: a sleepy device cannot be read on the spot, and its last report is often
 //! what a client wants. In memory only: the devices send them again within the hour.
 //!
+//! While the network is down, as when the dongle is unplugged, there are none: nothing says the
+//! values still hold, and a client would show them as current.
+//!
 //! So that there is something to give from the start, skepd reads devices for the readings it
 //! has no value for: all devices once the network is up, and a device once it is set up. A few
 //! at a time, so that clients' requests always find room in libskep.
@@ -146,10 +149,17 @@ pub fn readDevice(r: *Readings, ctx: *c.skep_ctx, device: u64) void {
   }
 }
 
-/// The network went down: the reads planned are dropped, and those being made end with it.
+/// The network went down, as when the dongle is unplugged: the values are forgotten, the reads
+/// planned are dropped, and those being made end with it.
 pub fn stopped(r: *Readings) void {
   r.queue.clearRetainingCapacity();
   r.reading.clearRetainingCapacity();
+  var sources = r.last.keyIterator();
+  while (sources.next()) |source| {
+    // Out of memory: what publishes the readings learns it from the network going down too.
+    r.changed.put(r.gpa, source.device, {}) catch {};
+  }
+  r.last.clearRetainingCapacity();
 }
 
 /// Makes the reads planned, as many as it may: one per device at a time, since libskep talks to

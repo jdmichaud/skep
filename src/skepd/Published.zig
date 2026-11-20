@@ -35,7 +35,8 @@ gpa: std.mem.Allocator,
 bus: dbus.Bus,
 /// The devices published, by IEEE address.
 devices: std.AutoArrayHashMapUnmanaged(u64, void) = .empty,
-/// Devices joined, left or were set up, or none is published yet: all are published again.
+/// Devices joined, left or were set up, the network went up or down, or none is published yet:
+/// all are published again.
 all: bool = true,
 
 /// Publishes on the bus at `address`, once it is reached.
@@ -61,6 +62,8 @@ pub fn deinit(p: *Published) void {
 pub fn event(p: *Published, e: *const c.skep_event) void {
   switch (c.skep_event_get_type(e)) {
     c.SKEP_EVENT_STARTED,
+    // The readings are forgotten: all devices lose theirs.
+    c.SKEP_EVENT_STOPPED,
     c.SKEP_EVENT_DEVICE_JOINED,
     c.SKEP_EVENT_DEVICE_LEFT,
     c.SKEP_EVENT_DEVICE_READY,
@@ -256,8 +259,27 @@ test "a device is published once it joins, with its readings and its name, until
   );
   try testing.expectEqual(0, readingOf(&published, ieee, "on"));
 
+  // The dongle unplugged: no readings, for clients of the socket too, until the network is back
+  // up and the bulb is read again.
+  c.skep_link_lost(bench.protocol.ctx);
+  for (0..2) |_| {
+    bench.pump();
+  }
+  try testing.expectEqual(null, readingOf(&published, ieee, "on"));
+  try testing.expectEqual(null, readingOf(&published, ieee, "level"));
+  _ = bench.received(&buffer);
+  bench.ask("{\"id\": 3, \"method\": \"device\", \"params\": {\"device\": \"lamp\"}}\n");
+  const described = bench.received(&buffer);
+  try testing.expect(std.mem.indexOf(u8, described, "{\"id\":3,\"result\":") != null);
+  try testing.expect(std.mem.indexOf(u8, described, "\"scaled\"") == null);
+  try testing.expectEqual(0, c.skep_start(bench.protocol.ctx));
+  for (0..8) |_| {
+    bench.pump();
+  }
+  try testing.expectEqual(100, readingOf(&published, ieee, "level"));
+
   // Removed: gone.
-  bench.ask("{\"id\": 3, \"method\": \"remove\", \"params\": {\"device\": \"lamp\"}}\n");
+  bench.ask("{\"id\": 4, \"method\": \"remove\", \"params\": {\"device\": \"lamp\"}}\n");
   for (0..4) |_| {
     bench.pump();
   }

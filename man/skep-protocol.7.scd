@@ -397,9 +397,10 @@ set, and so can a plug's "on":
 ```
 
 "time" is when skepd received it, as for events. skepd keeps the last values
-in memory. Once the network is up, and when a device is set up, it reads
-devices for the values it has none of: at once for those that do not sleep,
-when they wake up for those that do.
+in memory, and forgets them when the network goes down, as when the dongle
+is unplugged: nothing says they still hold. Once the network is up, and when
+a device is set up, it reads devices for the values it has none of: at once
+for those that do not sleep, when they wake up for those that do.
 
 # EVENT TYPES
 

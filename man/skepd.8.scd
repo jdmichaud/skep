@@ -24,8 +24,9 @@ a new dongle when the old one dies. It refreshes the frame counters from the
 dongle every hour, and when it stops.
 
 It remembers the last readings of the devices, such as a temperature, which
-it gives clients. Once the network is up, and when a device is set up, it
-reads the devices for those it has none of.
+it gives clients, and forgets them when the network goes down, as when the
+dongle is unplugged: nothing says they still hold. Once the network is up,
+and when a device is set up, it reads the devices for those it has none of.
 
 It publishes the devices, their names and their last readings on D-Bus,
 read-only, for desktop widgets, status bars and scripts, as *skep-dbus*(7)

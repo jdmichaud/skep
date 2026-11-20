@@ -50,13 +50,16 @@ The properties of *zigbee.Skep1.Device*, which are read-only:
 	readings and their units under READINGS. A reading is of the device's
 	first endpoint with it, as *skep get* gives it, and is left out until it
 	has a value: a sleepy device's, after skepd starts, until it reports or
-	wakes up.
+	wakes up. All are left out while the network is down, as when the dongle
+	is unplugged, and come back as the devices report or are read once it
+	is up again.
 
 # SIGNALS
 
 *org.freedesktop.DBus.Properties.PropertiesChanged*, on a device
 	Properties that changed: its name, or its readings, once a report or a
-	read changes one of them. A report of the same values signals nothing.
+	read changes one of them, or the network goes down. A report of the same
+	values signals nothing.
 
 *org.freedesktop.DBus.ObjectManager.InterfacesAdded*, on the root
 	A device joined.
