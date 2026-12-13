@@ -76,8 +76,8 @@ are done with the owner's word.
 
 ## 6. Closing
 
-- [ ] `devices.md`: the TRVZB's Tested column, from what steps 1 to 3
-      showed.
-- [ ] `hardware.md`: what each step found.
+- [x] (2026-12-13) `devices.md`: the TRVZB's Tested column, from what
+      steps 1 to 3 showed.
+- [x] (2026-12-13) `hardware.md`: what each step found.
 - [ ] The state of the VM's skepd goes back to the host before the
       host's skepd takes the dongle (the frame counters moved).
