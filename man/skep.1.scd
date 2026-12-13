@@ -52,9 +52,10 @@ to drive the terminal, nor to forge lines.
 *devices*
 	The devices, one per line: their name, or address without one, their
 	model, and the first three readings they reported, or how far their setup
-	got (pending or failed).
+	got (pending or failed). A thermostat in its *auto* mode, which follows
+	its schedule, is marked (auto).
 
-*device* _device_
+*device* _device_, *info* _device_
 	One device, in detail: what its interview found, its endpoints and
 	clusters, and its readings, as *get* gives them.
 

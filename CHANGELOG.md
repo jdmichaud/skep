@@ -11,6 +11,8 @@ publishes the section of each released version as its release notes.
 
 ### Added
 
+- `skep info <device>` is `skep device <device>` by another name, and
+  `skep devices` marks a thermostat that follows its schedule: (auto).
 - Firmware updates: `skep_update_firmware()` gives a device an OTA
   Upgrade image, for any device with the OTA Upgrade cluster.
   `SKEP_EVENT_UPDATE_PROGRESS` and `skep_event_get_progress()` tell how

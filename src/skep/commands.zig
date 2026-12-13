@@ -321,7 +321,7 @@ pub const commands = [_]Command{
     .render = output.devices,
   },
   .{
-    .names = &.{ "device" },
+    .names = &.{ "device", "info" },
     .method = "device",
     .forms = &.{.{ .arguments = &.{ device } }},
     .summary = "one device, in detail",
@@ -1590,6 +1590,7 @@ test "command lines become requests" {
   );
   try expectParsed(&.{ "rename", "lamp" }, "\"params\":{\"device\":\"lamp\",\"name\":null}");
   try expectParsed(&.{ "remove", "lamp" }, "\"timeout\":60");
+  try expectParsed(&.{ "info", "lamp" }, "\"method\":\"device\",\"params\":{\"device\":\"lamp\"}}");
   try expectParsed(
     &.{ "update", "valve", "/tmp/trvzb.ota", "--timeout", "3600" },
     "\"method\":\"update\",\"params\":{\"device\":\"valve\",\"path\":\"/tmp/trvzb.ota\",\"timeout\":3600}",

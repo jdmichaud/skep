@@ -588,6 +588,7 @@ pub fn showDevices(out: *Io.Writer, list: []const std.json.Value) !void {
       parts += 1;
     }
     var shown: usize = 0;
+    var mode_shown = false;
     if (field(d, "readings")) |readings| {
       for (items(readings)) |r| {
         if (shown == 3) break;
@@ -598,6 +599,18 @@ pub fn showDevices(out: *Io.Writer, list: []const std.json.Value) !void {
         try writeReading(out, r, .summary);
         parts += 1;
         shown += 1;
+        mode_shown = mode_shown or eq(text(field(r, "reading")), "mode");
+      }
+      // A thermostat that follows its schedule: its setpoint is the schedule's. Unless its mode
+      // is among what is shown already.
+      for (items(readings)) |r| {
+        if (mode_shown or !eq(text(field(r, "reading")), "mode") or
+          !eq(text(field(r, "value_name")), "auto")) {
+          continue;
+        }
+        try out.writeAll(if (parts > 0) " (auto)" else "(auto)");
+        parts += 1;
+        break;
       }
     }
     if (parts == 0) {
@@ -973,4 +986,36 @@ test "how far a firmware update is, among the events" {
     "2026-12-13T10:00:00.000Z valve: firmware update, 25 % of 332220 bytes\n",
     w.buffered(),
   );
+}
+
+test "the devices' list marks a thermostat that follows its schedule" {
+  const list = try std.json.parseFromSlice(std.json.Value, testing.allocator,
+    \\[{"device": "6083dafffe239bc2", "name": "valve", "model": "TRVZB", "setup": "ready",
+    \\  "readings": [
+    \\    {"reading": "on", "scaled": 1, "unit": "", "boolean": true},
+    \\    {"reading": "temperature", "scaled": 21.5, "unit": "°C"},
+    \\    {"reading": "heating_setpoint", "scaled": 19, "unit": "°C"},
+    \\    {"reading": "mode", "scaled": 1, "unit": "", "value_name": "auto"}]},
+    \\ {"device": "6083dafffe239bc4", "name": "third", "model": "TRVZB", "setup": "ready",
+    \\  "readings": [
+    \\    {"reading": "on", "scaled": 1, "unit": "", "boolean": true},
+    \\    {"reading": "temperature", "scaled": 21.5, "unit": "°C"},
+    \\    {"reading": "heating_setpoint", "scaled": 19, "unit": "°C"},
+    \\    {"reading": "mode", "scaled": 4, "unit": "", "value_name": "heat"}]},
+    \\ {"device": "6083dafffe239bc3", "name": "other", "model": "TRVZB", "setup": "ready",
+    \\  "readings": [
+    \\    {"reading": "heating_setpoint", "scaled": 19, "unit": "°C"},
+    \\    {"reading": "mode", "scaled": 4, "unit": "", "value_name": "heat"}]}]
+  , .{});
+  defer list.deinit();
+  var buffer: [1024]u8 = undefined;
+  var w: Io.Writer = .fixed(&buffer);
+  try showDevices(&w, items(list.value));
+  try testing.expectEqualStrings(
+    \\NAME   MODEL  READINGS
+    \\valve  TRVZB  on, temperature 21.5 °C, heating_setpoint 19 °C (auto)
+    \\third  TRVZB  on, temperature 21.5 °C, heating_setpoint 19 °C
+    \\other  TRVZB  heating_setpoint 19 °C, mode heat
+    \\
+  , w.buffered());
 }
