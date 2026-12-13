@@ -631,11 +631,15 @@ pub const commands = [_]Command{
       },
       .flow = .update,
     }},
+    .options = &.{.{
+      .name = "--force",
+      .help = "whatever version it runs: an older image, to go back, or the same again",
+    }},
     .summary = "update a device's firmware from an image file",
     .help =
     \\Gives the device a new firmware, from a file that skepd reads, and says how far it is. The
     \\device takes it at its own pace, minutes to an hour, checks it, then restarts with it. It
-    \\takes an image made for it, and newer than what it runs. Interrupted, the update is
+    \\takes an image made for it, and newer than what it runs unless forced. Interrupted, the update is
     \\canceled, and the device keeps what it runs. A device that sleeps is told when it wakes
     \\up: --timeout gives up earlier.
     ,
@@ -1120,6 +1124,10 @@ fn updateParams(j: *Stringify, call: *const Call) Stringify.Error!void {
   try deviceParams(j, call);
   try j.objectField("path");
   try j.write(call.get("file").?);
+  if (call.option("--force") != null) {
+    try j.objectField("force");
+    try j.write(true);
+  }
   if (call.global.timeout) |t| {
     try j.objectField("timeout");
     try writeSeconds(j, t);
@@ -1585,6 +1593,10 @@ test "command lines become requests" {
   try expectParsed(
     &.{ "update", "valve", "/tmp/trvzb.ota", "--timeout", "3600" },
     "\"method\":\"update\",\"params\":{\"device\":\"valve\",\"path\":\"/tmp/trvzb.ota\",\"timeout\":3600}",
+  );
+  try expectParsed(
+    &.{ "update", "--force", "valve", "/tmp/old.ota" },
+    "\"path\":\"/tmp/old.ota\",\"force\":true}",
   );
   try expectParsed(&.{ "--version" }, "version");
 }

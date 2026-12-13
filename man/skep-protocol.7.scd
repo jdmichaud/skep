@@ -318,7 +318,7 @@ them: "true", "12", "0x0c", "1.5".
 	and from what time, is the thermostat's: it refuses what it cannot
 	keep. Result: {"status": _ZCL status_}.
 
-*update* {"device", "path": _file_, "timeout"}
+*update* {"device", "path": _file_, "force", "timeout"}
 	Update the device's firmware with the image in the file, a ZCL OTA
 	Upgrade file as device makers publish them, which *skepd* reads, as
 	itself, by its absolute path. The device asks for the image a block
@@ -329,7 +329,9 @@ them: "true", "12", "0x0c", "1.5".
 	missing file *ENOENT*, one *skepd* may not read *EACCES*, one larger
 	than 16 MiB *EFBIG*; a device without the OTA Upgrade cluster
 	*ENOTSUP*. Once the device asks, an image for another kind of device
-	is *ENOEXEC*, and one no newer than what it runs *EALREADY*. A device
+	is *ENOEXEC*, and one no newer than what it runs *EALREADY*, unless
+	"force" is true: the device is then given an older image, to go back,
+	or the same again, which it may still refuse. A device
 	that started and then asks nothing for an hour is *ETIMEDOUT*.
 	Canceled, also by a client that goes away, the device is told to stop
 	and keeps what it runs.

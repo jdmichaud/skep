@@ -519,7 +519,12 @@ pub fn update(
   id: i64,
   ps: Params,
 ) Error!void {
-  try p.params(ps, &.{ "device", "path", "timeout" });
+  try p.params(ps, &.{ "device", "path", "force", "timeout" });
+  const force = switch (ps.get("force") orelse std.json.Value{ .bool = false }) {
+    .bool => |b| b,
+    else => return p.fail("EINVAL", "force: true or false", .{}),
+  };
+  const flags: c_uint = if (force) c.SKEP_UPDATE_ANY_VERSION else 0;
   const ieee = try p.deviceOf(ps.get("device"));
   const path = switch (ps.get("path") orelse return p.fail("EINVAL", "no path", .{})) {
     .string => |s| s,
@@ -531,7 +536,7 @@ pub fn update(
   try p.room(client);
   const image = try readImage(p, a, path);
   var req: u32 = 0;
-  const r = c.skep_update_firmware(p.ctx, ieee, image.ptr, image.len, deadline, &req);
+  const r = c.skep_update_firmware(p.ctx, ieee, image.ptr, image.len, flags, deadline, &req);
   if (libskep.is(r, .INVAL)) {
     return p.fail("EINVAL", "{s} is not a firmware image (an OTA Upgrade file)", .{ path });
   }

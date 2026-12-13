@@ -114,6 +114,8 @@ pub const Update = struct {
   /// The application's file, copied, which `image` points into.
   file: []u8,
   image: Image,
+  /// Given whatever version the device runs: an older one, or the same again.
+  any_version: bool,
   /// When it is given up, wherever it is.
   deadline: u64,
   /// When the device last asked something of it, once it has: it started.
@@ -144,8 +146,19 @@ const Asked = struct {
   }
 };
 
+/// `SKEP_UPDATE_ANY_VERSION`.
+pub const any_version_flag: c_uint = 1;
+
 /// Starts an update, as `skep_update_firmware`.
-pub fn start(ctx: *Context, ieee: u64, file: []const u8, deadline: u64, id: *u32) c_int {
+pub fn start(
+  ctx: *Context,
+  ieee: u64,
+  file: []const u8,
+  flags: c_uint,
+  deadline: u64,
+  id: *u32,
+) c_int {
+  if (flags & ~any_version_flag != 0) return Context.err(.INVAL);
   if (ctx.status != .running or ctx.stopping) return Context.err(.NETDOWN);
   const d = ctx.state.?.device(ieee) orelse return Context.err(.NODEV);
   if (ctx.update != null) return Context.err(.BUSY);
@@ -194,6 +207,7 @@ pub fn start(ctx: *Context, ieee: u64, file: []const u8, deadline: u64, id: *u32
     .device = ieee,
     .file = copy,
     .image = image,
+    .any_version = flags & any_version_flag != 0,
     .deadline = deadline,
   };
   id.* = request;
@@ -353,8 +367,8 @@ fn writeImage(w: *std.Io.Writer, image: Image) error{ WriteFailed }!void {
   try w.writeInt(u32, image.version, .little);
 }
 
-/// The device of the update asks which image there is: this one, if it is for it and newer than
-/// what it runs. Returns whether it was answered.
+/// The device of the update asks which image there is: this one, if it is for it, and newer than
+/// what it runs unless any version goes. Returns whether it was answered.
 fn query(
   ctx: *Context,
   u: *Update,
@@ -375,7 +389,7 @@ fn query(
   }
   const error_code: ?c_int = if (!fits)
     Context.err(.NOEXEC)
-  else if (asked.version >= image.version)
+  else if (!u.any_version and asked.version >= image.version)
     Context.err(.ALREADY)
   else
     null;

@@ -693,9 +693,13 @@ themselves.
   are the maker's, often encrypted and signed, and differ by vendor
   (zigbee-herdsman's check of them fails on Sonoff's valve image, whose
   0xF000 element is not Telink's): the device checks them itself.
-  - Not chosen for now: downgrades, and installing the same version
-    again. The ZCL allows them, few devices take them, and a flag can
-    add them.
+- A device is given a newer image than what it runs, unless the
+  application says any version goes (`SKEP_UPDATE_ANY_VERSION`, `force`
+  in skep-protocol, `skep update --force`): an older one, to go back
+  from a firmware that behaves worse, or the same again. That is the
+  user's to decide, so libskep does not forbid it; it is not the
+  default, since an image picked by mistake would undo an update. The
+  device has the last word: some refuse an older image.
 - The device leads, so libskep has few rules of its own. Blocks are 50
   bytes at most, zigbee-herdsman's size, which fits a frame on any
   route. Image Page requests are refused (the ZCL lets a server do so),

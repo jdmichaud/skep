@@ -197,7 +197,7 @@ pub fn errnoText(r: c_int) []const u8 {
     .MSGSIZE => "too long for a frame",
     .BUSY => "an update is under way",
     .NOEXEC => "the image is not for this device",
-    .ALREADY => "the device runs this version or a newer one",
+    .ALREADY => "the device runs this version or a newer one: force gives it all the same",
     else => "failed",
   };
 }
@@ -1188,8 +1188,23 @@ test "a device's firmware is updated from a file, and how far it is told to thos
   got = bench.received(&buffer);
   try expectContains(
     got,
-    "{\"id\":9,\"error\":{\"code\":\"EALREADY\",\"message\":\"the device runs this version or a newer one\"",
+    "{\"id\":9,\"error\":{\"code\":\"EALREADY\",\"message\":\"the device runs this version or a newer one: force gives it all the same\"",
   );
+  // Forced, it takes it again.
+  f.blocks = 0;
+  bench.ask(
+    try std.fmt.bufPrint(
+      &line,
+      "{{\"id\": 10, \"method\": \"update\", \"params\": {{\"device\": \"6083dafffe239bc2\", \"path\": \"{s}\", \"force\": true}}}}\n",
+      .{ path },
+    ),
+  );
+  for (0..40) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(got, "{\"id\":10,\"result\":{\"status\":0}}");
+  try testing.expectEqual(6, f.blocks);
 }
 
 test "settings skepd cannot make are refused" {

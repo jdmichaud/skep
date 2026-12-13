@@ -15,7 +15,10 @@ publishes the section of each released version as its release notes.
   far it is. A device that asks for blocks of an image libskep is not
   giving is told to stop. skep-protocol's `update` takes the image's
   path, which skepd reads, and `update_progress` events tell how far it
-  is; `skep update <device> <file>` shows it.
+  is; `skep update <device> <file>` shows it. An image no newer than
+  what the device runs is given with `SKEP_UPDATE_ANY_VERSION`, `force`
+  in skep-protocol, or `skep update --force`: to go back to an older
+  firmware.
 - libskep keeps the days of a thermostat's weekly schedule it learns, in
   the state: those the thermostat answers, sends by itself, and takes
   from `skep_set_schedule()`. `skep_device_get_schedule()` gives them.

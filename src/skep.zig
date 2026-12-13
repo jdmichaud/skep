@@ -815,11 +815,12 @@ export fn skep_update_firmware(
   device: u64,
   image: ?[*]const u8,
   size: usize,
+  flags: c_uint,
   deadline: u64,
   request: *u32,
 ) c_int {
   const bytes = image orelse return err(.INVAL);
-  return firmware.start(ctx, device, bytes[0..size], deadline, request);
+  return firmware.start(ctx, device, bytes[0..size], flags, deadline, request);
 }
 
 export fn skep_event_get_progress(event: *const Event, done: *u32, total: *u32) c_int {
@@ -1683,13 +1684,13 @@ test "a device is given a firmware image, block by block, and says how far it is
   var request: u32 = 0;
   try testing.expectEqual(
     0,
-    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   // One at a time.
   var other: u32 = 0;
   try testing.expectEqual(
     err(.BUSY),
-    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &other),
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &other),
   );
   // The image is libskep's copy from here on.
   const sent = try testing.allocator.dupe(u8, image);
@@ -1718,11 +1719,34 @@ test "a device is given a firmware image, block by block, and says how far it is
   // Another may follow.
   try testing.expectEqual(
     0,
-    skep_update_firmware(ctx, thermostat_ieee, sent.ptr, sent.len, no_deadline, &other),
+    skep_update_firmware(ctx, thermostat_ieee, sent.ptr, sent.len, 0, no_deadline, &other),
   );
-  // Which the device, now as new, does not take.
+  // Which the device, now as new, is not given.
   try testing.expectEqual(err(.ALREADY), (try updateEnd(ctx, other)).error_code);
   try testing.expectEqual(0x98, f.stopped.?);
+
+  // Unless any version goes: the same again, and an older one over a newer.
+  for ([_]u32{ 0x1409, 0x2000 }) |runs| {
+    f.version = runs;
+    f.stopped = null;
+    f.blocks = 0;
+    @memset(&received, 0);
+    try testing.expectEqual(
+      0,
+      skep_update_firmware(ctx, thermostat_ieee, sent.ptr, sent.len, 1, no_deadline, &other),
+    );
+    const forced = try updateEnd(ctx, other);
+    try testing.expectEqual(0, forced.error_code);
+    try testing.expectEqual(0, forced.status);
+    try testing.expectEqualSlices(u8, sent, received[0..f.received]);
+    try testing.expectEqual(0, skep_advance(ctx, 0));
+    try testing.expectEqual(0x1409, f.version);
+  }
+  // A flag libskep does not know is refused.
+  try testing.expectEqual(
+    err(.INVAL),
+    skep_update_firmware(ctx, thermostat_ieee, sent.ptr, sent.len, 2, no_deadline, &other),
+  );
 }
 
 test "a device that takes smaller blocks, or asks for pages, gets its image all the same" {
@@ -1736,7 +1760,7 @@ test "a device that takes smaller blocks, or asks for pages, gets its image all 
   var request: u32 = 0;
   try testing.expectEqual(
     0,
-    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   const ended = try updateEnd(ctx, request);
   try testing.expectEqual(0, ended.error_code);
@@ -1767,7 +1791,7 @@ test "an image for another device, or that the device finds wrong, is not instal
     f.stopped = null;
     try testing.expectEqual(
       0,
-      skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+      skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
     );
     const refused = try updateEnd(ctx, request);
     try testing.expectEqual(err(.NOEXEC), refused.error_code);
@@ -1779,7 +1803,7 @@ test "an image for another device, or that the device finds wrong, is not instal
   f = .{ .version = 1, .buffer = &received, .hardware = 3, .end_status = 0x96 };
   try testing.expectEqual(
     0,
-    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   const invalid = try updateEnd(ctx, request);
   try testing.expectEqual(0, invalid.error_code);
@@ -1802,35 +1826,38 @@ test "updates that cannot start are refused" {
   defer skep_free(ctx);
   var request: u32 = 0;
   const update = skep_update_firmware;
-  try testing.expectEqual(err(.NODEV), update(ctx, 1, image.ptr, image.len, no_deadline, &request));
   try testing.expectEqual(
-    err(.INVAL),
-    update(ctx, thermostat_ieee, null, 0, no_deadline, &request),
+    err(.NODEV),
+    update(ctx, 1, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(
     err(.INVAL),
-    update(ctx, thermostat_ieee, "not an image", 12, no_deadline, &request),
+    update(ctx, thermostat_ieee, null, 0, 0, no_deadline, &request),
   );
   try testing.expectEqual(
     err(.INVAL),
-    update(ctx, thermostat_ieee, image.ptr, image.len - 1, no_deadline, &request),
+    update(ctx, thermostat_ieee, "not an image", 12, 0, no_deadline, &request),
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    update(ctx, thermostat_ieee, image.ptr, image.len - 1, 0, no_deadline, &request),
   );
   try testing.expectEqual(
     err(.FBIG),
-    update(ctx, thermostat_ieee, image.ptr, firmware.max_image_size + 1, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, firmware.max_image_size + 1, 0, no_deadline, &request),
   );
   // An image for one device, by its address: not this one.
   var named: [1024]u8 = undefined;
   const other = firmware.testHeader(&named, 0x02, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, 100);
   try testing.expectEqual(
     err(.NOEXEC),
-    update(ctx, thermostat_ieee, other.ptr, other.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, other.ptr, other.len, 0, no_deadline, &request),
   );
   // A device without the cluster does not update this way.
   ctx.state.?.device(thermostat_ieee).?.endpoints[0].output_clusters[1] = 0x0006;
   try testing.expectEqual(
     err(.OPNOTSUPP),
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(null, ctx.update);
 }
@@ -1850,7 +1877,7 @@ test "an update is canceled, times out, and ends with the network" {
   // Canceled once the device was told: it asks which image, and there is none.
   try testing.expectEqual(
     0,
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(0, skep_cancel(ctx, request));
   try testing.expectEqual(err(.NOENT), skep_cancel(ctx, request));
@@ -1872,7 +1899,7 @@ test "an update is canceled, times out, and ends with the network" {
   f = .{ .version = 1, .buffer = &received, .stalls = true };
   try testing.expectEqual(
     0,
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   for (0..6) |_| {
     try testing.expectEqual(0, skep_advance(ctx, 0));
@@ -1891,13 +1918,13 @@ test "an update is canceled, times out, and ends with the network" {
   devices[0].silent = true;
   try testing.expectEqual(
     0,
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(err(.HOSTUNREACH), (try updateEnd(ctx, request)).error_code);
   // A sleepy one is told when it is next heard from, or not at all once the deadline passes.
   ctx.state.?.device(thermostat_ieee).?.node.?.rx_on_when_idle = false;
   const soon = ctx.now + 5000;
-  try testing.expectEqual(0, update(ctx, thermostat_ieee, image.ptr, image.len, soon, &request));
+  try testing.expectEqual(0, update(ctx, thermostat_ieee, image.ptr, image.len, 0, soon, &request));
   try testing.expectEqual(0, skep_advance(ctx, soon - 1));
   try testing.expectEqual(null, skep_next_event(ctx));
   try testing.expectEqual(0, skep_advance(ctx, soon));
@@ -1906,7 +1933,7 @@ test "an update is canceled, times out, and ends with the network" {
   f = .{ .version = 1, .buffer = &received };
   try testing.expectEqual(
     0,
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(0, skep_advance(ctx, ctx.now));
   try testing.expectEqual(null, skep_next_event(ctx));
@@ -1918,7 +1945,7 @@ test "an update is canceled, times out, and ends with the network" {
   f = .{ .version = 1, .buffer = &received, .stalls = true };
   try testing.expectEqual(
     0,
-    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    update(ctx, thermostat_ieee, image.ptr, image.len, 0, no_deadline, &request),
   );
   try testing.expectEqual(0, skep_advance(ctx, ctx.now));
   try testing.expectEqual(0, skep_stop(ctx));

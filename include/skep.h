@@ -1216,6 +1216,15 @@ int skep_set_color(skep_ctx *ctx, const struct skep_setting *setting, uint32_t r
 /* Largest firmware image skep_update_firmware() takes, in bytes. */
 #define SKEP_MAX_IMAGE_SIZE (16 * 1024 * 1024)
 
+/* Flags of skep_update_firmware(). */
+enum skep_update_flags {
+  /*
+   * Give the image whatever version the device runs: an older one, to go
+   * back, or the same again. The device may still refuse it.
+   */
+  SKEP_UPDATE_ANY_VERSION = 1,
+};
+
 /*
  * Update a device's firmware with an image: a ZCL OTA Upgrade file (size
  * bytes), as device makers publish them, which libskep copies. libskep
@@ -1231,7 +1240,8 @@ int skep_set_color(skep_ctx *ctx, const struct skep_setting *setting, uint32_t r
  * checks the rest, and its maker's signature if it has one, before it
  * installs it. An image is given to a device of its manufacturer code and
  * image type, and of the hardware versions and address it names if any,
- * that runs an older version. The device itself says what it is, when it
+ * that runs an older version, or any version with
+ * SKEP_UPDATE_ANY_VERSION. The device itself says what it is, when it
  * asks, so a wrong image is found out then, not when the request is made.
  *
  * The deadline is as for other requests: a sleepy device is told when it
@@ -1241,19 +1251,20 @@ int skep_set_color(skep_ctx *ctx, const struct skep_setting *setting, uint32_t r
  * the device is told to stop when it next asks for a block.
  *
  * Errors: -ENODEV, -ENETDOWN, -EBUSY (an update is under way), -EFBIG
- * (more than SKEP_MAX_IMAGE_SIZE), -EINVAL (not an OTA Upgrade file, or
- * not a whole one), -EAGAIN (the device's interview is not done),
+ * (more than SKEP_MAX_IMAGE_SIZE), -EINVAL (not an OTA Upgrade file, not
+ * a whole one, or a flag that is none of enum skep_update_flags), -EAGAIN (the device's interview is not done),
  * -ENOTSUP (the device does not update its firmware this way: no OTA
  * Upgrade cluster), -ENOEXEC (the image is for another device, by the
  * address it names), -ENOMEM.
  *
  * Errors of its SKEP_EVENT_REQUEST_DONE: -ENOEXEC (the image is not for
  * this device: another manufacturer, image type or hardware version),
- * -EALREADY (the device runs this version or a newer one), -EHOSTUNREACH,
+ * -EALREADY (the device runs this version or a newer one, without
+ * SKEP_UPDATE_ANY_VERSION), -EHOSTUNREACH,
  * -ETIMEDOUT, -ECANCELED.
  */
 int skep_update_firmware(skep_ctx *ctx, uint64_t device, const uint8_t *image, size_t size,
-                         uint64_t deadline, uint32_t *request);
+                         unsigned flags, uint64_t deadline, uint32_t *request);
 
 /*
  * SKEP_EVENT_UPDATE_PROGRESS: how many bytes of the image the device was
