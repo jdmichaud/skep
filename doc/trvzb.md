@@ -10,7 +10,9 @@ read is said so.
 
 - The one tested: IEEE 6083dafffe239bc2. Its Basic cluster (2026-12-13):
   SWBuildID "1.4.4", DateCode "20251229", ApplicationVersion 0;
-  StackVersion and HWVersion unsupported.
+  StackVersion and HWVersion unsupported. Updated the same day with
+  `skep update` to SWBuildID "1.4.9", DateCode "20261120"
+  (`hardware.md` tells how it went).
 
 ## The firmware image
 
@@ -56,8 +58,10 @@ read is said so.
 
 All of what follows is from `mcu0.bin`, the first build: file offset +
 0x400 = address. It is the second chip's firmware that comes with radio
-firmware 1.4.9; the valve tested runs radio firmware 1.4.4, whose second
-chip may run an older version.
+firmware 1.4.9, which the valve tested runs since its update: the
+update gives both chips their part, the second chip's first, which then
+starts anew and reports everything, minutes before the radio chip says
+the update ended and restarts.
 
 - Thumb-1 code, initial stack pointer 0x20000FD8: about 4 KB of RAM.
   31588 bytes of code and data.

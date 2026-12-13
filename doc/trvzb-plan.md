@@ -68,11 +68,13 @@ are done with the owner's word.
 
 - [x] (2026-12-13) Cluster 0xFC57: Amazon's, for its hubs; nothing of it
       is worth a reading (`hardware.md`).
-- [ ] Firmware updates (OTA Upgrade cluster, server side): libskep
-      answers "no image" to every device. A design of its own in
-      `design.md` first; the valve runs 1.4.4 and 1.4.9 exists. Not
-      started without a decision: it is a feature of skep, not of this
-      valve.
+- [x] (2026-12-13) Firmware updates (OTA Upgrade cluster, server
+      side): `skep update`, designed in `design.md`, for any device
+      with the cluster. The valve updated from 1.4.4 to 1.4.9 with it
+      (`hardware.md`).
+- [ ] After the update: the valve's readings, settings writes, modes
+      and schedule set on 1.4.9, as steps 1 to 3 did on 1.4.4; and
+      whether `frost_protection` reads right again once written.
 
 ## 6. Closing
 

@@ -351,6 +351,31 @@ What is inside it, from its firmware, is in `trvzb.md`.
   alone.
 - After a restart of skepd, `skep schedule` gives the seven days at once
   from the state, without a frame to the valve.
+- Its firmware updated from 1.4.4 to 1.4.9 with `skep update`
+  (2026-12-13), the image `trvzb_v1.4.9.ota` of the Koenkk/zigbee-OTA
+  index, 332220 bytes, manufacturer code 0x1286, image type 0x2007, its
+  SHA-512 that of the index. Times in UTC:
+  - 15:59:15 Image Notify; it asked which image 2 s later (running
+    0x00001404), and for its first block 14 s after the answer.
+  - 15:59:31 to 16:33:29: 6645 blocks of 50 bytes, one every 0.3 s, 34
+    minutes. It asks for 63 bytes at most, without a page request.
+  - Then 12 minutes without a frame.
+  - 16:45:16: it reported all its attributes, sent its whole schedule a
+    day a second, and read the time, as after pairing: the second chip
+    started anew (see `trvzb.md` for when it reports everything).
+  - 16:47:49: Upgrade End Request, status success, 14 minutes after its
+    last block; answered, the request ended with status 0.
+  - 16:48:02: it rejoined the network, 13 s later, and its Basic cluster
+    read SWBuildID "1.4.9", DateCode "20261120".
+  - Kept: its schedule, mode (heat), calibration, valve degrees,
+    temperature accuracy, child lock and open window settings, poll
+    control intervals, and its place on the network (no new join, no
+    new setup).
+  - Lost: its setpoint, 35 °C before and 20 °C after. And once the radio
+    chip restarted, `frost_protection` read 0 °C, though the valve had
+    reported 7 °C three minutes earlier, and `external_temperature` 0 °C
+    for 21.9 °C: the radio chip's copies of what the second chip has not
+    told it again.
 - Its settings written and read back (2026-12-13), each to another
   value then to its own: child lock, open window detection, frost
   protection (8 °C), valve opening and closing degrees (90 %),
