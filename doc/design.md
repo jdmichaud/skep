@@ -588,8 +588,10 @@ themselves.
   How many transitions a day takes is the device's: it refuses more.
   `skep_event_get_schedule()` reads a day from the request's end, and
   from the responses a thermostat sends by itself, as the TRVZB does once
-  it joins. skep-protocol's `schedule` and `set_schedule`, and `skep
-  schedule`: not done yet.
+  it joins. skep-protocol's `schedule` asks the days of the week, a
+  request each, and answers once they all ended, as `read_readings`
+  groups its reads; `set_schedule` sets some days. `skep schedule` shows
+  or sets them, `mon-fri 00:00/16 07:00/19`.
 
 ### Time
 

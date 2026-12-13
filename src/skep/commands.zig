@@ -30,6 +30,10 @@ pub const Kind = enum {
   setting,
   /// on or off.
   state,
+  /// Days of the week: monday, mon, monday-friday, monday,friday, or away.
+  days,
+  /// A change of a thermostat's setpoint: 07:00/19.
+  transition,
 };
 
 pub const Argument = struct {
@@ -99,6 +103,8 @@ pub const Flow = enum {
 pub const Form = struct {
   arguments: []const Argument,
   flow: Flow = .request,
+  /// The method it calls, if not the command's.
+  method: ?[]const u8 = null,
   /// Whether it takes the command's options.
   options: bool = true,
 };
@@ -414,6 +420,39 @@ pub const commands = [_]Command{
     \\Others are numbers in their unit, or names: skep get lists a device's readings.
     ,
     .params = setParams,
+  },
+  .{
+    .names = &.{ "schedule" },
+    .method = "schedule",
+    .forms = &.{
+      .{
+        .arguments = &.{
+          device,
+          optional(repeated(argument("days", .days, "the days to show, every day by default"))),
+        },
+      },
+      .{
+        .method = "set_schedule",
+        .arguments = &.{
+          device,
+          argument("days", .days, "the days to set"),
+          repeated(argument("transition", .transition, "a time and the setpoint from then on")),
+        },
+      },
+    },
+    .summary = "a thermostat's weekly schedule, or set it: mon-fri 00:00/16 07:00/19",
+    .help =
+    \\Shows the heating setpoints a thermostat follows in its auto mode, day by day, or sets
+    \\those of some days: from each transition's time, its setpoint holds until the next.
+    ,
+    .more =
+    \\Days are names or their first three letters, ranges of them, or several separated by
+    \\commas: monday, mon-fri, sat,sun; away is the thermostat's away days. A transition is a
+    \\time and a temperature: 07:00/19. How many a day takes, and from what time, is the
+    \\thermostat's: a Sonoff TRVZB takes 6, the first at 00:00.
+    ,
+    .params = scheduleParams,
+    .render = output.schedule,
   },
   .{
     .names = &.{ "rename" },
@@ -850,6 +889,16 @@ fn check(
       !std.ascii.eqlIgnoreCase(value, "off")) {
       return try std.fmt.allocPrint(a, "\"{s}\" is not on or off", .{ value });
     },
+    .days => if (daysOf(value) == null) {
+      return try std.fmt.allocPrint(a, "\"{s}\" is not days, such as monday-friday", .{ value });
+    },
+    .transition => if (transitionOf(value) == null) {
+      return try std.fmt.allocPrint(
+        a,
+        "\"{s}\" is not a time and a temperature, such as 07:00/19",
+        .{ value },
+      );
+    },
     .setting => {
       const reading = for ((form orelse return null).arguments, 0..) |other, k| {
         if (other.kind == .reading and k < before.len) break before[k];
@@ -870,6 +919,68 @@ fn check(
     },
   }
   return null;
+}
+
+/// The days of the week, by their bit in the ZCL's DayOfWeekForSequence, as skep-protocol names
+/// them.
+const day_names = [_][]const u8{
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "away",
+};
+
+/// A day by its name or its first three letters.
+fn dayOf(name: []const u8) ?u3 {
+  for (day_names, 0..) |n, i| {
+    if (std.ascii.eqlIgnoreCase(name, n) or
+      (name.len == 3 and std.ascii.eqlIgnoreCase(name, n[0..3]))) {
+      return @intCast(i);
+    }
+  }
+  return null;
+}
+
+/// Days, as bits: names, or ranges of them within the week, separated by commas.
+fn daysOf(text: []const u8) ?u8 {
+  var days: u8 = 0;
+  var parts = std.mem.splitScalar(u8, text, ',');
+  while (parts.next()) |part| {
+    if (std.mem.indexOfScalar(u8, part, '-')) |dash| {
+      const first = dayOf(part[0..dash]) orelse return null;
+      const last = dayOf(part[dash + 1..]) orelse return null;
+      if (first > last or last > 6) return null;
+      for (first..@as(usize, last) + 1) |d| {
+        days |= @as(u8, 1) << @intCast(d);
+      }
+    } else {
+      days |= @as(u8, 1) << (dayOf(part) orelse return null);
+    }
+  }
+  return if (days == 0) null else days;
+}
+
+/// A transition, "07:00/19": its time and its setpoint, in °C.
+fn transitionOf(text: []const u8) ?struct { []const u8, f64 } {
+  const slash = std.mem.indexOfScalar(u8, text, '/') orelse return null;
+  const time = text[0..slash];
+  if (time.len != 5 or time[2] != ':') return null;
+  const hour = std.fmt.parseInt(u8, time[0..2], 10) catch return null;
+  const minute = std.fmt.parseInt(u8, time[3..5], 10) catch return null;
+  if (hour > 23 or minute > 59) return null;
+  var degrees = text[slash + 1..];
+  for ([_][]const u8{ "°C", "°" }) |unit| {
+    if (std.mem.endsWith(u8, degrees, unit)) {
+      degrees = degrees[0..degrees.len - unit.len];
+    }
+  }
+  const setpoint = std.fmt.parseFloat(f64, degrees) catch return null;
+  if (!std.math.isFinite(setpoint)) return null;
+  return .{ time, setpoint };
 }
 
 /// A reading's name, or a ZCL type's: a letter, then letters, digits and underscores.
@@ -944,7 +1055,7 @@ pub fn writeRequest(w: *Io.Writer, call: *const Call) Stringify.Error!void {
     switch (call.form.flow) {
       .get => "device",
       .read_readings => "read_readings",
-      .request, .watch => call.command.method,
+      .request, .watch => call.form.method orelse call.command.method,
     },
   );
   try j.objectField("params");
@@ -1065,6 +1176,44 @@ fn setParams(j: *Stringify, call: *const Call) Stringify.Error!void {
   if (call.option("--transition")) |t| {
     try j.objectField("transition");
     try writeSeconds(j, t);
+  }
+  if (call.global.timeout) |t| {
+    try j.objectField("timeout");
+    try writeSeconds(j, t);
+  }
+}
+
+fn scheduleParams(j: *Stringify, call: *const Call) Stringify.Error!void {
+  try deviceParams(j, call);
+  // Setting takes one days argument, before the transitions; showing takes any.
+  const setting = call.form.method != null;
+  var days: u8 = 0;
+  for (if (setting) &.{ call.get("days").? } else call.all("days")) |text| {
+    days |= daysOf(text).?;
+  }
+  if (days != 0) {
+    try j.objectField("days");
+    try j.beginArray();
+    for (day_names, 0..) |name, d| {
+      if (days & (@as(u8, 1) << @intCast(d)) != 0) {
+        try j.write(name);
+      }
+    }
+    try j.endArray();
+  }
+  if (setting) {
+    try j.objectField("transitions");
+    try j.beginArray();
+    for (call.all("transition")) |text| {
+      const time, const setpoint = transitionOf(text).?;
+      try j.beginObject();
+      try j.objectField("time");
+      try j.write(time);
+      try j.objectField("heating_setpoint");
+      try writeNumber(j, setpoint);
+      try j.endObject();
+    }
+    try j.endArray();
   }
   if (call.global.timeout) |t| {
     try j.objectField("timeout");
@@ -1413,6 +1562,23 @@ test "mistakes say what is wrong, and how to use the command" {
   try expectParsed(
     &.{ "set", "lamp", "level", "1.2.3" },
     "skep set: <value>: \"1.2.3\" is not a number\n",
+  );
+  // A thermostat's schedule: every day, some days, or some days set.
+  try expectParsed(
+    &.{ "schedule", "valve" },
+    "{\"id\":1,\"method\":\"schedule\",\"params\":{\"device\":\"valve\"}}",
+  );
+  try expectParsed(
+    &.{ "schedule", "valve", "sat,sun", "mon" },
+    "{\"id\":1,\"method\":\"schedule\",\"params\":{\"device\":\"valve\",\"days\":[\"sunday\",\"monday\",\"saturday\"]}}",
+  );
+  try expectParsed(
+    &.{ "schedule", "valve", "mon-fri", "00:00/16", "06:30/19.5°C" },
+    "{\"id\":1,\"method\":\"set_schedule\",\"params\":{\"device\":\"valve\",\"days\":[\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\"],\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":16},{\"time\":\"06:30\",\"heating_setpoint\":19.5}]}}",
+  );
+  try expectParsed(
+    &.{ "schedule", "valve", "someday", "07:00/19" },
+    "skep schedule: <days>: \"someday\" is not days, such as monday-friday\n",
   );
   // A name, which skepd takes for a reading whose values are names, and refuses for others.
   try expectParsed(

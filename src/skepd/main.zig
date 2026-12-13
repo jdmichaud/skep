@@ -997,6 +997,7 @@ test {
   _ = @import("find.zig");
   _ = @import("Names.zig");
   _ = @import("Published.zig");
+  _ = @import("schedules.zig");
   _ = @import("Server.zig");
   _ = @import("StateFile.zig");
   _ = @import("values.zig");

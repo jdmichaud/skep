@@ -10,6 +10,7 @@ const Readings = @import("Readings.zig");
 const Server = @import("Server.zig");
 const events = @import("events.zig");
 const grouped = @import("grouped.zig");
+const schedules_ = @import("schedules.zig");
 const methods = @import("methods.zig");
 const values = @import("values.zig");
 
@@ -41,6 +42,8 @@ pending: std.AutoHashMapUnmanaged(u32, Pending) = .empty,
 watchers: std.AutoArrayHashMapUnmanaged(u32, void) = .empty,
 /// The groups of reads that answer `read_readings` requests, by id, and the next id.
 groups: std.AutoHashMapUnmanaged(u32, grouped.Group) = .empty,
+/// The groups of days that answer `schedule` requests, by id, numbered as the reads' groups are.
+schedules: std.AutoHashMapUnmanaged(u32, schedules_.Group) = .empty,
 next_group: u32 = 1,
 /// The error that took the network down, while it is down because of one.
 down_error: ?c_int = null,
@@ -63,6 +66,8 @@ pub const Method = enum {
   devices,
   device,
   read_readings,
+  schedule,
+  set_schedule,
   rename,
   setup,
   remove,
@@ -84,8 +89,10 @@ pub const Pending = struct {
   /// For reads: what was read, whose readings skepd remembers.
   endpoint: u8 = 0,
   cluster: u16 = 0,
-  /// For `read_readings`: the group of reads it belongs to.
+  /// For `read_readings` and `schedule`: the group of requests it belongs to.
   group: u32 = 0,
+  /// For `schedule`: the day it asks, by its bit.
+  day: u3 = 0,
 };
 
 /// Why the request being handled fails.
@@ -109,6 +116,7 @@ pub fn deinit(p: *Protocol) void {
   p.pending.deinit(p.gpa);
   p.watchers.deinit(p.gpa);
   grouped.deinit(p);
+  schedules_.deinit(p);
   p.names.deinit();
   p.server.deinit();
 }
@@ -916,6 +924,97 @@ test "a thermostat's mode is told and set by its names" {
   try expectContains(got, "\"range\":{\"reading\":\"mode\",\"values\":[\"off\",\"auto\"");
   const sent = bench.sim().sent[bench.sim().sent_len - 1];
   try testing.expectEqualSlices(u8, &.{ 0x1c, 0x00, 0x30, 0x01 }, sent.bytes()[3..]);
+}
+
+/// A day of a thermostat's schedule, as the TRVZB sent Monday's.
+const monday = [_]u8{
+  0x06,
+  0x02,
+  0x01,
+  0x00,
+  0x00,
+  0x40,
+  0x06,
+  0xa4,
+  0x01,
+  0x6c,
+  0x07,
+  0x58,
+  0x02,
+  0x40,
+  0x06,
+  0x58,
+  0x02,
+  0x40,
+  0x06,
+  0xfc,
+  0x03,
+  0x6c,
+  0x07,
+  0x64,
+  0x05,
+  0x40,
+  0x06,
+};
+
+test "a thermostat's schedule is asked by day, and set" {
+  const sim = TestBench.libskep_internal.sim;
+  var devices = [_]sim.Device{.{
+    .ieee = 0x6083dafffe239bc2,
+    .nwk = 0x647f,
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0201 },
+    .output_clusters = &.{},
+    .attributes = &thermostat_attributes,
+    .schedule = &monday,
+  }};
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var buffer: [16384]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  bench.pump();
+  bench.sim().device(.{ .ieee = 0x6083dafffe239bc2, .nwk = 0x647f, .kind = .joined });
+  for (0..12) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+
+  bench.ask(
+    "{\"id\": 2, \"method\": \"schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"monday\", \"saturday\"]}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  var got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"id\":2,\"result\":{\"days\":[{\"day\":\"monday\",\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":16},{\"time\":\"07:00\",\"heating_setpoint\":19}",
+  );
+  try expectContains(got, "{\"day\":\"saturday\",\"transitions\":[");
+  try testing.expectEqual(0, bench.protocol.schedules.count());
+
+  bench.ask(
+    "{\"id\": 3, \"method\": \"set_schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"monday\", \"friday\"], \"transitions\": [{\"time\": \"00:00\", \"heating_setpoint\": 16}, {\"time\": \"06:30\", \"heating_setpoint\": 19.5}]}}\n",
+  );
+  bench.ask(
+    "{\"id\": 4, \"method\": \"set_schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"someday\"], \"transitions\": []}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(got, "{\"id\":3,\"result\":{\"status\":0}}");
+  try expectContains(
+    got,
+    "{\"id\":4,\"error\":{\"code\":\"EINVAL\",\"message\":\"days: no day someday\"",
+  );
+  const sent = bench.sim().sent[bench.sim().sent_len - 1];
+  try testing.expectEqualSlices(
+    u8,
+    &.{ 0x01, 0x02, 0x22, 0x01, 0x00, 0x00, 0x40, 0x06, 0x86, 0x01, 0x9e, 0x07 },
+    sent.bytes()[2..],
+  );
 }
 
 test "settings skepd cannot make are refused" {

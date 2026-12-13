@@ -26,6 +26,10 @@ publishes the section of each released version as its release notes.
   following their weekly schedule, get the time: skepd gives libskep the
   system's, in its time zone (`skep_set_time()`), every hour, and
   libskep answers them, from 1970 for the TRVZB, which counts so.
+- `skep schedule` shows a thermostat's weekly schedule, the setpoints it
+  follows in its auto mode, and sets it: `skep schedule radiateur
+  mon-fri 00:00/16 07:00/19`; skep-protocol's `schedule` and
+  `set_schedule`.
 - libskep: a thermostat's weekly schedule, set (`skep_set_schedule()`),
   asked a day at a time (`skep_get_schedule()`), and read from the
   request's end or from what the thermostat sends by itself

@@ -141,6 +141,30 @@ pub fn get(x: *const Answer) !u8 {
   return ok;
 }
 
+/// schedule: each day's transitions, or why it has none; set_schedule: nothing but a refusal.
+pub fn schedule(x: *const Answer) !u8 {
+  if (field(x.result, "days") == null) return statusOf(x.result);
+  var status: u8 = ok;
+  for (items(field(x.result, "days"))) |day| {
+    try x.out.print("{s:<10}", .{ text(field(day, "day")) });
+    if (field(day, "transitions")) |transitions| {
+      for (items(transitions), 0..) |t, i| {
+        try x.out.print("{s}{s} ", .{ if (i == 0) "" else "  ", text(field(t, "time")) });
+        try writeNumber(x.out, float(field(t, "heating_setpoint")) orelse 0);
+        try x.out.writeAll(" °C");
+      }
+    } else if (field(day, "error")) |code| {
+      status = failed;
+      try x.out.writeAll(errorWords(text(code)));
+    } else if (integer(field(day, "status"))) |s| {
+      status = failed;
+      try x.out.print("refused, status 0x{x:0>2}", .{ @as(u64, @intCast(s)) });
+    }
+    try x.out.writeByte('\n');
+  }
+  return status;
+}
+
 pub fn read(x: *const Answer) !u8 {
   if (field(x.result, "readings")) |readings| return readRows(x, items(readings));
   for (items(field(x.result, "attributes"))) |attribute| {

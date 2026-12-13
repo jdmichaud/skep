@@ -289,6 +289,23 @@ them: "true", "12", "0x0c", "1.5".
 	Response, or of the attribute written for a reading set by writing it, 0
 	if it sent none.
 
+*schedule* {"device", "endpoint", "days": [_day_...]}
+	Ask a thermostat its weekly schedule: the heating setpoints it follows
+	in its "auto" mode. Days are "sunday" to "saturday", and "away", its
+	away days; all seven of the week when left out. A request each day,
+	since a thermostat answers a day at a time; a sleepy one answers when it
+	wakes up. "endpoint" is the first one with the Thermostat cluster when
+	left out.
+	Result: {"days": [{"day", "transitions": [{"time": "HH:MM",
+	"heating_setpoint": _°C_}...]}...]}: from each transition's time, its
+	setpoint holds until the next. A day the thermostat refused has "status"
+	instead of "transitions", one that failed "error", an errno name.
+
+*set_schedule* {"device", "endpoint", "days": [_day_...], "transitions": [{"time", "heating_setpoint"}...]}
+	Set the days given to the transitions, 1 to 10. How many a day takes,
+	and from what time, is the thermostat's: it refuses what it cannot
+	keep. Result: {"status": _ZCL status_}.
+
 *cancel* {"id": _id_}
 	Give up a pending request of this client, which ends with *ECANCELED*. A
 	request already sent may still take effect. An id that is not pending is

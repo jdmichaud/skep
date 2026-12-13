@@ -96,6 +96,16 @@ to drive the terminal, nor to forge lines.
 	there, 0 by default. A value outside what the device takes is refused,
 	with the range it takes, or the names.
 
+*schedule* _device_ [_days_...], *schedule* _device_ _days_ _time_/_°C_...
+	Show a thermostat's weekly schedule, the heating setpoints it follows
+	in its *auto* mode, day by day: every day of the week, or the _days_
+	given. Or set the _days_ to the transitions given, such as 00:00/16
+	07:00/19: from each time, its setpoint holds until the next. Days are
+	names or their first three letters, ranges of them, or several
+	separated by commas: *monday*, *mon-fri*, *sat,sun*; *away* is the
+	thermostat's away days. How many transitions a day takes, and from what
+	time, is the thermostat's: a Sonoff TRVZB takes 6, the first at 00:00.
+
 *write* _device_ _endpoint_ _cluster_ _attribute_ _type_ _value_
 	Write an attribute, with its ZCL type named as *skep-protocol*(7) names
 	them, such as uint8 or char_string.

@@ -10,6 +10,7 @@ const Protocol = @import("protocol.zig");
 const Names = @import("Names.zig");
 const describe = @import("describe.zig");
 const grouped = @import("grouped.zig");
+const schedules = @import("schedules.zig");
 const events = @import("events.zig");
 const Server = @import("Server.zig");
 const libskep = @import("libskep.zig");
@@ -161,6 +162,8 @@ pub fn device(
 }
 
 pub const read_readings = grouped.start;
+pub const schedule = schedules.get;
+pub const set_schedule = schedules.set;
 
 pub fn rename(
   p: *Protocol,
