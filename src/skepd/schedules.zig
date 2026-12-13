@@ -183,6 +183,11 @@ pub fn get(
     }
     var req: u32 = 0;
     const r = c.skep_get_schedule(p.ctx, &setting, @as(u8, 1) << day, deadline, &req);
+    // A model libskep knows not to answer.
+    if (r == -@as(c_int, @backingInt(std.posix.E.OPNOTSUPP))) {
+      slot.outcome = learnt(p, setting.device, day);
+      continue;
+    }
     if (r != 0) {
       slot.outcome = .{ .failed = r };
       continue;

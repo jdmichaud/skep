@@ -141,6 +141,10 @@ pub fn get(x: *const Answer) !u8 {
   return ok;
 }
 
+/// The ZCL status of a command a device does not have: for a schedule, a thermostat that cannot
+/// be asked, of which skepd has nothing.
+const unsupported_command = 0x81;
+
 /// schedule: each day's transitions, or why it has none; set_schedule: nothing but a refusal.
 pub fn schedule(x: *const Answer) !u8 {
   if (field(x.result, "days") == null) return statusOf(x.result);
@@ -148,7 +152,12 @@ pub fn schedule(x: *const Answer) !u8 {
   for (items(field(x.result, "days"))) |day| {
     try x.out.print("{s:<10}", .{ text(field(day, "day")) });
     if (field(day, "transitions")) |transitions| {
+      var last: []const u8 = "";
       for (items(transitions), 0..) |t, i| {
+        // A transition at the time of the one before: a thermostat filling the transitions it
+        // keeps, as a Sonoff TRVZB repeats a day's last one up to six.
+        if (i > 0 and eq(text(field(t, "time")), last)) continue;
+        last = text(field(t, "time"));
         try x.out.print("{s}{s} ", .{ if (i == 0) "" else "  ", text(field(t, "time")) });
         try writeNumber(x.out, float(field(t, "heating_setpoint")) orelse 0);
         try x.out.writeAll(" °C");
@@ -162,7 +171,11 @@ pub fn schedule(x: *const Answer) !u8 {
       try x.out.writeAll(errorWords(text(code)));
     } else if (integer(field(day, "status"))) |s| {
       status = failed;
-      try x.out.print("refused, status 0x{x:0>2}", .{ @as(u64, @intCast(s)) });
+      if (s == unsupported_command) {
+        try x.out.writeAll("not known: the thermostat cannot be asked, and has not sent it");
+      } else {
+        try x.out.print("refused, status 0x{x:0>2}", .{ @as(u64, @intCast(s)) });
+      }
     }
     try x.out.writeByte('\n');
   }
@@ -878,14 +891,15 @@ test "a schedule is written a day a line, with how long ago it was learnt" {
     std.json.Value,
     testing.allocator,
     "{\"days\": [{\"day\": \"monday\", \"transitions\": [{\"time\": \"00:00\", \"heating_setpoint\": 16}, " ++
-      "{\"time\": \"06:30\", \"heating_setpoint\": 19.5}], \"time\": \"2026-12-11T12:00:00.000Z\"}, " ++
+      "{\"time\": \"06:30\", \"heating_setpoint\": 19.5}, {\"time\": \"06:30\", \"heating_setpoint\": 19.5}], " ++
+      "\"time\": \"2026-12-11T12:00:00.000Z\"}, " ++
       "{\"day\": \"tuesday\", \"status\": 129}]}",
     .{},
   );
   defer result.deinit();
   var arena: std.heap.ArenaAllocator = .init(testing.allocator);
   defer arena.deinit();
-  var buffer: [256]u8 = undefined;
+  var buffer: [512]u8 = undefined;
   var out: Io.Writer = .fixed(&buffer);
   var err: Io.Writer = .fixed(&.{});
   const x: Answer = .{
@@ -899,7 +913,8 @@ test "a schedule is written a day a line, with how long ago it was learnt" {
   };
   try testing.expectEqual(failed, try schedule(&x));
   try testing.expectEqualStrings(
-    "monday    00:00 16 °C  06:30 19.5 °C  2 d ago\ntuesday   refused, status 0x81\n",
+    "monday    00:00 16 °C  06:30 19.5 °C  2 d ago\n" ++
+      "tuesday   not known: the thermostat cannot be asked, and has not sent it\n",
     out.buffered(),
   );
 }

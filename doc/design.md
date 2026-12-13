@@ -604,8 +604,11 @@ themselves.
   `skep_set_schedule()`. `skep_device_get_schedule()` gives them. The
   TRVZB refuses Get Weekly Schedule, and sends its schedule only once
   paired and when it is set: what libskep kept is all that tells it.
-  skep-protocol's `schedule` answers a thermostat that refused with
-  them, with when each day was learnt, and asks it no more until skepd
+  The TRVZB's device entry says it does not answer, so that
+  `skep_get_schedule()` fails at once with -ENOTSUP instead of asking in
+  vain. skep-protocol's `schedule` answers with the days libskep kept,
+  with when each was learnt, for such a model, and for any other
+  thermostat that refuses, which it then asks no more until skepd
   restarts.
   - Why in libskep: it is what libskep learnt of a device, as its
     endpoints are, and every application of libskep needs it for such

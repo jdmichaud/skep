@@ -1143,7 +1143,9 @@ int skep_set_schedule(skep_ctx *ctx, const struct skep_setting *setting, uint8_t
  * day at a time: a thermostat answers as many responses as days asked.
  *
  * Errors: -ENOENT (no Thermostat cluster on the endpoint), -EINVAL (not
- * one day), and those of all requests.
+ * one day), -ENOTSUP (a model libskep knows not to answer, such as
+ * SONOFF's TRVZB: skep_device_get_schedule() has what it sent by itself),
+ * and those of all requests.
  */
 int skep_get_schedule(skep_ctx *ctx, const struct skep_setting *setting, uint8_t day,
                       uint64_t deadline, uint32_t *request);

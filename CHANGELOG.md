@@ -15,6 +15,8 @@ publishes the section of each released version as its release notes.
   skep-protocol's `schedule` answers with them for a thermostat that
   cannot be asked, such as the SONOFF TRVZB, and gives each day's time;
   `skep schedule` shows how long ago each day was learnt.
+  `skep_get_schedule()` fails with -ENOTSUP for a model known not to
+  answer.
 - Thermostats, such as radiator valves: any device with the Thermostat
   cluster is set up to report its temperature, setpoint, mode and
   whether it heats, which are readings, and its setpoint, mode and

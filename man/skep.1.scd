@@ -108,6 +108,7 @@ to drive the terminal, nor to forge lines.
 	Each day ends with how long ago it was learnt. A thermostat that cannot
 	be asked, as a Sonoff TRVZB, shows the days it sent once paired, and
 	those set since; one changed on the thermostat is known if it sent it.
+	Transitions a thermostat repeats to fill those it keeps are left out.
 
 *write* _device_ _endpoint_ _cluster_ _attribute_ _type_ _value_
 	Write an attribute, with its ZCL type named as *skep-protocol*(7) names

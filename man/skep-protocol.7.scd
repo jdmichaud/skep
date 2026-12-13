@@ -305,8 +305,10 @@ them: "true", "12", "0x0c", "1.5".
 	A thermostat that cannot be asked, as a Sonoff TRVZB, refuses with
 	status 129 (UNSUP_CLUSTER_COMMAND): such a thermostat sends its schedule
 	by itself once paired and when it is set, and is answered with the days
-	learnt so, or what skep set and it took, without asking it again until
-	*skepd* restarts. A day not learnt keeps the status 129.
+	learnt so, or what skep set and it took. A model known for it is not
+	asked at all, another not again until *skepd* restarts. A day not
+	learnt has the status 129. A thermostat may repeat a day's last
+	transition to fill those it keeps.
 
 *set_schedule* {"device", "endpoint", "days": [_day_...], "transitions": [{"time", "heating_setpoint"}...]}
 	Set the days given to the transitions, 1 to 10. How many a day takes,

@@ -653,6 +653,8 @@ export fn skep_get_schedule(
   if (!e.endpoint.hasInput(thermostat)) return err(.NOENT);
   // One day: a thermostat answers as many responses as days asked, and a request ends with one.
   if (@popCount(day) != 1) return err(.INVAL);
+  // A model known to refuse: not asked in vain.
+  if (!Profile.of(e.device).answersSchedule()) return err(.OPNOTSUPP);
   var payload: [2]u8 = undefined;
   var w: std.Io.Writer = .fixed(&payload);
   schedule.writeGet(&w, day) catch unreachable;
@@ -1625,6 +1627,21 @@ test "a Sonoff valve has Sonoff's settings, and its model's calibration range" {
   _ = try setThermostat(ctx, "temperature_sensor", 1);
   const lock = try setThermostat(ctx, "child_lock", 1);
   try testing.expectEqualSlices(u8, &.{ 0x00, 0x00, zcl.Type.boolean, 0x01 }, lock[3..]);
+
+  // Its model does not answer for its schedule: not asked, and nothing sent.
+  const setting: Setting = .{
+    .device = thermostat_ieee,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  var request: u32 = 0;
+  const sent = ctx.driver.?.sim.sent_len;
+  try testing.expectEqual(
+    err(.OPNOTSUPP),
+    skep_get_schedule(ctx, &setting, 0x02, std.math.maxInt(u64), &request),
+  );
+  try testing.expectEqual(sent, ctx.driver.?.sim.sent_len);
 }
 
 /// What the coordinator answered a device's read with: the payload of its last frame, checked to

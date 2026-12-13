@@ -85,6 +85,9 @@ pub const Entry = struct {
   model: []const u8,
   /// Where it counts time from, when it reads the coordinator's: the ZCL's 2000, or 1970.
   time_epoch: clock.Epoch = .zcl,
+  /// Whether a thermostat answers Get Weekly Schedule. One that does not sends its schedule by
+  /// itself, once paired and when it is set.
+  answers_schedule: bool = true,
   steps: []const Step,
   /// Readings whose scale is the device's, or that it gets wrong, before the standard ones.
   readings: []const readings.Definition = &.{},
@@ -122,10 +125,12 @@ fn reporting(attribute: u16, t: u8, min: u16, max: u16, change: u64) zcl.Reporti
 pub const entries = [_]Entry{
   // SONOFF TRVZB, a radiator valve: set up as the ZCL's thermostats are, with Sonoff's settings;
   // its temperature calibration spans ±12.7 °C, not the ZCL's ±2.5 °C, and it counts time from
-  // 1970, as zigbee-herdsman-converters answers it (customTimeResponse("1970_UTC")).
+  // 1970, as zigbee-herdsman-converters answers it (customTimeResponse("1970_UTC")). It refuses
+  // Get Weekly Schedule (UNSUP_CLUSTER_COMMAND): doc/trvzb.md says why.
   .{
     .model = "TRVZB",
     .time_epoch = .unix,
+    .answers_schedule = false,
     .steps = &.{},
     .readings = &.{.{
       .cluster = Cluster.thermostat,

@@ -99,6 +99,11 @@ fn definedIn(t: []const []const readings.Definition, listed: *const readings.Def
   return false;
 }
 
+/// Whether the device, a thermostat, answers when asked its weekly schedule.
+pub fn answersSchedule(p: Profile) bool {
+  return p.model.answers_schedule;
+}
+
 /// Where the device counts time from, when it reads the coordinator's.
 pub fn timeEpoch(p: Profile) @import("clock.zig").Epoch {
   return p.model.time_epoch;
