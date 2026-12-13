@@ -326,6 +326,24 @@ What is inside it, from its firmware, is in `trvzb.md`.
   to fill them. A day changed (three transitions, one at 12:30 and
   17.5 °C) and set back did the same. A set of the away days (bit 7) is
   acknowledged with success, and not sent back: likely ignored.
+- Its modes (2026-12-13, in a room at 22 °C): `auto` and `heat` keep the
+  setpoint, 19 °C; `off` reads a setpoint of 7 °C, its frost protection,
+  and On/Off off; back to `heat`, 19 °C and on again.
+- Its clock (2026-12-13): in `auto`, with the day's program set to 16 °C
+  and a transition to 17.5 °C at 15:46 local time, three minutes ahead,
+  its setpoint read 16 °C until 15:46:36 and 17.5 °C from 15:46:45. It
+  keeps the local time skepd gave it, counted from 1970.
+- Boost and timer (2026-12-13, firmware 1.4.4): `temporary_mode`,
+  `temporary_mode_duration` and `temporary_mode_temperature` are written
+  and read back, but writing them starts nothing, whichever comes last:
+  with timer, 20 °C and 2 minutes, then boost and 1 minute, in `heat`
+  mode, the setpoint stayed 19 °C, the valve idle, and the duration did
+  not count down. What starts a mode is not known; the timer's
+  temperature reads 0 °C until first written.
+- External temperature sensor (2026-12-13): with `temperature_sensor`
+  set to external and `external_temperature` written as 17 °C, its
+  LocalTemperature read 17 °C and it heated (running state 1) within 12
+  s; set back to internal, it read its own 21.9 °C and stopped.
 - Its cluster 0xFC57 is not Sonoff's but Amazon's Works With All Hubs
   (zigbee-herdsman's `manuSpecificAmazonWWAH`), settings of the network
   for Amazon's hubs. It refuses reads of its attributes with

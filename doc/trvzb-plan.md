@@ -36,14 +36,16 @@ are done with the owner's word.
 
 ## 3. On the valve: with the owner's word
 
-- [ ] The modes: `auto`, `off`, back to `heat`; what `on` (On/Off
+- [x] (2026-12-13) The modes: `auto`, `off`, back to `heat`; what `on` (On/Off
       cluster) reads in each.
-- [ ] The clock: in `auto`, a transition set a few minutes ahead changes
+- [x] (2026-12-13) The clock: in `auto`, a transition set a few minutes ahead changes
       the setpoint at that time, which shows the valve took skepd's time
       (and the 1970 epoch). The schedule restored after.
 - [ ] Boost and timer modes: start one, see the setpoint and duration,
-      stop it.
-- [ ] External temperature sensor: switch to external, write a
+      stop it. Tried 2026-12-13: the three settings are written and read
+      back, in either order, but no mode starts (`hardware.md`). Open:
+      find what starts one, on firmware 1.4.4 or after an update.
+- [x] (2026-12-13) External temperature sensor: switch to external, write a
       temperature, see the valve use it, switch back to internal.
 
 ## 4. Rough edges in skep
