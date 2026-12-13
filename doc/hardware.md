@@ -274,6 +274,8 @@ attribute details come from the Zigbee2MQTT device definitions
 
 ## SONOFF Zigbee Thermostatic Radiator Valve (TRVZB)
 
+What is inside it, from its firmware, is in `trvzb.md`.
+
 - Interviewed by skep (2026-12-13): an end device that sleeps,
   manufacturer code 0x1286, manufacturer "SONOFF", model "TRVZB"; one
   endpoint, 1, Home Automation device 0x0301 (thermostat), input clusters
