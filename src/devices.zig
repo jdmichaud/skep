@@ -117,6 +117,20 @@ fn reporting(attribute: u16, t: u8, min: u16, max: u16, change: u64) zcl.Reporti
 }
 
 pub const entries = [_]Entry{
+  // SONOFF TRVZB, a radiator valve: set up as the ZCL's thermostats are, with Sonoff's settings;
+  // its temperature calibration spans ±12.7 °C, not the ZCL's ±2.5 °C.
+  .{
+    .model = "TRVZB",
+    .steps = &.{},
+    .readings = &.{.{
+      .cluster = Cluster.thermostat,
+      .attribute = Attribute.thermostat.local_temperature_calibration,
+      .name = "temperature_calibration",
+      .unit = "°C",
+      .divisor = 10,
+      .set = .{ .write = .{ .type = zcl.Type.int8, .min = -127, .max = 127 } },
+    }},
+  },
   // ThirdReality Temperature and Humidity Sensor Lite.
   .{
     .model = "3RTHS0224Z",

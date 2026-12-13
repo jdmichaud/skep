@@ -1,27 +1,32 @@
-//! A device's profile: what libskep knows of it, as design.md's "Device knowledge" says, from the
-//! ZCL for every device that has a cluster, and from its model's entry, which comes first. The
-//! rest of libskep asks the profile, and does not know where what it says comes from.
+//! A device's profile: what libskep knows of it, as design.md's "Device knowledge" says: from the
+//! ZCL for every device that has a cluster, from its vendor for every device compatible with it,
+//! and from its model's entry, from the most general to the most particular, which comes first.
+//! The rest of libskep asks the profile, and does not know where what it says comes from.
 
 const std = @import("std");
 const State = @import("State.zig");
 const devices = @import("devices.zig");
 const readings = @import("readings.zig");
+const vendors = @import("vendors.zig");
 
 const Profile = @This();
 
 /// The model's entry; one without steps nor readings for a model libskep does not know.
 model: *const devices.Entry,
+/// The readings of the vendor the device is compatible with, if any.
+vendor: []const readings.Definition = &.{},
 
 const unknown: devices.Entry = .{ .model = "", .steps = &.{} };
 
 pub fn of(d: *const State.Device) Profile {
-  const model = d.model orelse return .{ .model = &unknown };
-  return .{ .model = devices.find(model) orelse &unknown };
+  const vendor = if (vendors.of(d)) |v| v.readings else &.{};
+  const model = d.model orelse return .{ .model = &unknown, .vendor = vendor };
+  return .{ .model = devices.find(model) orelse &unknown, .vendor = vendor };
 }
 
 /// The tables of readings, from the most general to the most particular.
-fn tables(p: Profile) [2][]const readings.Definition {
-  return .{ &readings.standard, p.model.readings };
+fn tables(p: Profile) [3][]const readings.Definition {
+  return .{ &readings.standard, p.vendor, p.model.readings };
 }
 
 /// The reading of an attribute, as the most particular table defines it, if one does.

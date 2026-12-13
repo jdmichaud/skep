@@ -16,6 +16,8 @@ pub const Device = struct {
   /// Its receiver is on when idle: false for a sleepy end device.
   rx_on_when_idle: bool = true,
   manufacturer: []const u8 = "Third Reality, Inc",
+  /// What its node descriptor gives.
+  manufacturer_code: u16 = 0x1407,
   model: []const u8 = "3RTHS0224Z",
   /// The input and output clusters of each of its endpoints.
   input_clusters: []const u16 = &.{ 0x0000, 0x0001, 0x0003, 0x0402, 0x0405 },
@@ -186,8 +188,8 @@ pub const Driver = struct {
               logical,
               0x40,
               capabilities,
-              0x07,
-              0x14,
+              @truncate(dev.manufacturer_code),
+              @truncate(dev.manufacturer_code >> 8),
               0x52,
               0x80,
               0x00,

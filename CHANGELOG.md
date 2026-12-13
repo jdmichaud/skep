@@ -14,6 +14,11 @@ publishes the section of each released version as its release notes.
   whether it heats, which are readings, and its setpoint, mode and
   temperature calibration can be set with `skep set`. Devices with a
   battery are set up to report it, unless their entry says otherwise.
+- The SONOFF TRVZB radiator valve, and Sonoff's settings for any of its
+  devices with its cluster 0xFC11: an external temperature sensor,
+  open window detection, child lock, frost protection, valve opening and
+  closing, temperature accuracy, smart temperature control, boost and
+  timer modes, as readings, set with `skep set`.
 - libskep: readings whose values are names, such as a thermostat's mode,
   listed by `skep_device_get_reading_values()`; readings made of some
   bits of their attribute; and readings set by writing their attribute,

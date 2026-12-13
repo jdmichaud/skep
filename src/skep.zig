@@ -1429,6 +1429,78 @@ test "a thermostat no entry knows is set up and read as the ZCL says, and set by
   );
 }
 
+const sonoff_definitions = @import("vendors/sonoff.zig").definitions;
+
+/// The TRVZB's attributes, as it reported them when it joined.
+const trvzb_attributes = [_]sim.Attribute{
+  .{ .cluster = 0x0201, .id = 0x0000, .value = .signed(zcl.Type.int16, 2360) },
+  .{ .cluster = 0x0201, .id = 0x0012, .value = .signed(zcl.Type.int16, 1900) },
+  .{ .cluster = 0x0201, .id = 0x001c, .value = .unsigned(zcl.Type.enum8, 4) },
+  .{ .cluster = 0x0201, .id = 0x0029, .value = .unsigned(zcl.Type.bitmap16, 0) },
+  .{ .cluster = 0xfc11, .id = 0x6002, .value = .signed(zcl.Type.int16, 700) },
+  .{ .cluster = 0xfc11, .id = 0x600b, .value = .unsigned(zcl.Type.uint8, 100) },
+  .{ .cluster = 0xfc11, .id = 0x600e, .value = .unsigned(zcl.Type.uint8, 0) },
+};
+
+test "a Sonoff valve has Sonoff's settings, and its model's calibration range" {
+  var devices = [_]sim.Device{.{
+    .ieee = thermostat_ieee,
+    .nwk = 0x647f,
+    .manufacturer = "SONOFF",
+    .manufacturer_code = 0x1286,
+    .model = "TRVZB",
+    .input_clusters = &.{ 0x0000, 0x0001, 0x0003, 0x0006, 0x0020, 0x0201, 0xfc57, 0xfc11 },
+    .output_clusters = &.{ 0x000a, 0x0019 },
+    .reports_its_own_only = true,
+    .attributes = &trvzb_attributes,
+  }};
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+
+  var sources: [64]ReadingSource = undefined;
+  var count: usize = 0;
+  try testing.expectEqual(
+    0,
+    skep_device_get_readings(ctx, thermostat_ieee, &sources, sources.len, &count),
+  );
+  var sonoff: usize = 0;
+  for (sources[0..count]) |source| {
+    if (std.mem.eql(u8, std.mem.span(source.name), "temperature_calibration")) {
+      try testing.expectEqual(-12.7, source.min);
+      try testing.expectEqual(12.7, source.max);
+    }
+    if (source.cluster == 0xfc11) {
+      sonoff += 1;
+    }
+  }
+  try testing.expectEqual(sonoff_definitions.len, sonoff);
+
+  var values: [4]ReadingValue = undefined;
+  try testing.expectEqual(
+    0,
+    skep_device_get_reading_values(
+      ctx,
+      thermostat_ieee,
+      1,
+      "temperature_sensor",
+      &values,
+      values.len,
+      &count,
+    ),
+  );
+  try testing.expectEqualStrings("external", std.mem.span(values[1].name));
+  // Another sensor's temperature, written to Sonoff's cluster: 21.3 °C as 2130.
+  const written = try setThermostat(ctx, "external_temperature", 21.3);
+  try testing.expectEqual(0xfc11, ctx.driver.?.sim.sent[ctx.driver.?.sim.sent_len - 1].cluster);
+  try testing.expectEqualSlices(u8, &.{ 0x0d, 0x60, zcl.Type.int16, 0x52, 0x08 }, written[3..]);
+  _ = try setThermostat(ctx, "temperature_sensor", 1);
+  const lock = try setThermostat(ctx, "child_lock", 1);
+  try testing.expectEqualSlices(u8, &.{ 0x00, 0x00, zcl.Type.boolean, 0x01 }, lock[3..]);
+}
+
 test "a bulb's readings and colour are set by its clusters' commands" {
   var devices = [_]sim.Device{ simBulb() };
   const ctx = try simContext(&testing.allocator, &devices);
@@ -2184,6 +2256,7 @@ test {
   _ = @import("abi_test.zig");
   _ = @import("readings.zig");
   _ = @import("profile.zig");
+  _ = @import("vendors.zig");
   _ = @import("driver/driver.zig");
   _ = @import("driver/ezsp/ezsp.zig");
   _ = @import("ezsp_fuzz.zig");

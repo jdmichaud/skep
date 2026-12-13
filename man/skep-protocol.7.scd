@@ -368,7 +368,15 @@ The readings, and their units: "on" (1 or 0, no unit), "level" (%),
 (no unit) and "frequency" (Hz); a thermostat's "temperature" (°C),
 "heating_setpoint" (°C), "mode" (0 off, 1 auto, 3 cool, 4 heat, 5
 emergency heating, 6 precooling, 7 fan only, 8 dry, 9 sleep), "heating" (1
-or 0), "heating_demand" (%) and "temperature_calibration" (°C). Newer
+or 0), "heating_demand" (%) and "temperature_calibration" (°C); and those
+of Sonoff's valves: "temperature_sensor" (0 internal, 1 external, 2
+external_offline), "external_temperature" (°C), "open_window" and
+"child_lock" (1 or 0), "frost_protection" (°C), "valve_opening_degree" and
+"valve_closing_degree" (%), "temperature_accuracy" (°C),
+"smart_temperature_control" (1 or 0), "temporary_mode" (0 boost, 1 timer),
+"temporary_mode_duration" (min), "temporary_mode_temperature" (°C),
+"idle_steps", "closing_steps" (no unit) and "valve_opening_limit_voltage",
+"valve_closing_limit_voltage", "valve_motor_running_voltage" (mV). Newer
 versions of skepd name more. A value the ZCL reserves for "invalid", such as
 0x8000 for a temperature, has no reading.
 

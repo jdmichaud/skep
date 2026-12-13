@@ -271,3 +271,29 @@ attribute details come from the Zigbee2MQTT device definitions
   key the same way, did. It probably has no link key of its own, which
   the trust center keeps for it. A key broadcast under the current one,
   it followed.
+
+## SONOFF Zigbee Thermostatic Radiator Valve (TRVZB)
+
+- Interviewed by skep (2026-12-13): an end device that sleeps,
+  manufacturer code 0x1286, manufacturer "SONOFF", model "TRVZB"; one
+  endpoint, 1, Home Automation device 0x0301 (thermostat), input clusters
+  Basic, Power Configuration, Identify, On/Off, Poll Control (0x0020),
+  Thermostat (0x0201), and Sonoff's 0xFC57 and 0xFC11; output clusters
+  Time (0x000A) and OTA Upgrade. It joined within 4 seconds of the join
+  window opening, while looking for a network, and was interviewed in 5.
+- Once joined, it reported by itself, a second apart: the Thermostat
+  cluster (SystemMode 4, heat; LocalTemperature 23.60 °C; Occupied
+  Heating Setpoint 19.00 °C; ThermostatRunningState 0, idle;
+  LocalTemperatureCalibration), On/Off (on), Sonoff's cluster (frost
+  protection 7.00 °C, open window off, valve opening degree 100 %,
+  temperature sensor internal, external temperature 23.60 °C, motor
+  settings), its battery (99 %); then its weekly schedule, one Get Weekly
+  Schedule Response per day, unasked: six transitions a day, heat only,
+  some repeated to fill the six. Monday to Friday 16 °C from 00:00, 19 °C
+  from 07:00, 16 °C from 10:00 (twice), 19 °C from 17:00, 16 °C from
+  23:00; Saturday and Sunday 16 °C from 00:00, 19 °C from 07:00 (and three
+  times from 10:00), 16 °C from 23:00.
+- zigbee-herdsman-converters answers its reads of the Time cluster with
+  seconds since 1970 (`customTimeResponse("1970_UTC")`), not the ZCL's
+  2000, and sets its weekly schedule with up to 6 transitions a day, the
+  first at 00:00, 4 to 35 °C in steps of 0.5 °C.

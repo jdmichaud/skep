@@ -516,18 +516,21 @@ for every device compatible with it.
 - The ZCL, for every device that has a cluster: its readings
   (`readings.zig`), and how to set it up (`devices.zig`): bind the
   cluster, configure the reporting of its attributes.
-- A vendor, for the devices compatible with it (`vendors/`): those of
-  its manufacturer code that have its cluster, such as Sonoff's 0xFC11.
-  Its readings name the cluster's attributes.
+- A vendor, for the devices compatible with it (`vendors.zig`,
+  `vendors/`): those of its manufacturer code that have its cluster, such
+  as Sonoff's 0xFC11. Its readings name the cluster's attributes; a
+  device of another manufacturer with a cluster of the same number gets
+  none of them, since a manufacturer's clusters mean what it says.
 - A model (`devices.zig`): corrections the model needs, such as a scale
   or a range, its own steps, and its quirks.
 
 A device's profile (`profile.zig`) puts them together, and is all the
 rest of libskep asks: a reading is defined by the model, else the vendor,
 else the ZCL; a cluster of an endpoint is set up by the model's steps for
-it, else the vendor's, else the ZCL's. So a model overrides a cluster's
-setup without repeating the rest, and a device no entry knows is set up
-from its clusters. The vendor's layer: not done yet.
+it, else the ZCL's. So a model overrides a cluster's setup without
+repeating the rest, and a device no entry knows is set up from its
+clusters. Vendors set nothing up: Sonoff's valves report their cluster by
+themselves.
 
 - The ZCL's setups are taken whatever the device answers: a device that
   lacks an attribute, such as a mains-powered one asked for its battery,
@@ -626,9 +629,9 @@ from its clusters. The vendor's layer: not done yet.
   named), `temporary_mode_duration` (minutes) and
   `temporary_mode_temperature` (°C), all settable, and the valve's motor
   settings, read only. Their attributes are ported from
-  zigbee-herdsman-converters' TRVZB definition. Not done yet.
+  zigbee-herdsman-converters' TRVZB definition.
 - The TRVZB's entry: its temperature calibration spans ±12.7 °C, and it
-  counts time from 1970. Not done yet.
+  counts time from 1970 (not done yet).
 
 ## skepd
 
