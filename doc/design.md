@@ -506,6 +506,126 @@ The API is in [include/skep.h](../include/skep.h).
 - The build checks that the headers compile on their own as strict C99
   and as C++, and that they translate to Zig.
 
+## Device knowledge
+
+What libskep knows of devices comes from three places, from the most
+general to the most particular, and follows AGENTS.md: what a cluster
+standardises works for every device with the cluster, what a vendor adds
+for every device compatible with it.
+
+- The ZCL, for every device that has a cluster: its readings
+  (`readings.zig`), and how to set it up (`devices.zig`): bind the
+  cluster, configure the reporting of its attributes.
+- A vendor, for the devices compatible with it (`vendors/`): those of
+  its manufacturer code that have its cluster, such as Sonoff's 0xFC11.
+  Its readings name the cluster's attributes.
+- A model (`devices.zig`): corrections the model needs, such as a scale
+  or a range, its own steps, and its quirks.
+
+A device's profile (`profile.zig`) puts them together, and is all the
+rest of libskep asks: a reading is defined by the model, else the vendor,
+else the ZCL; a cluster of an endpoint is set up by the model's steps for
+it, else the vendor's, else the ZCL's. So a model overrides a cluster's
+setup without repeating the rest, and a device no entry knows is set up
+from its clusters. Not done yet.
+
+- The ZCL's setups are taken whatever the device answers: a device that
+  lacks an attribute, such as a mains-powered one asked for its battery,
+  refuses its reporting, which does not fail its setup, unlike a step of
+  its model. They are those of the Thermostat cluster and the battery,
+  for now: the other clusters' readings come with the models known to
+  report them. Not done yet.
+- A device set up before its profile changed keeps its setup until
+  `skep_setup_device()` takes it again, as before.
+
+### Readings, named and written
+
+- Some readings are names rather than numbers: a thermostat's `mode` is
+  `off`, `auto`, `heat`, and so on. Their value stays the attribute's
+  number, as the C API gives every reading, and
+  `skep_device_get_reading_values()` lists the names of a reading's
+  values, which clients show and take. skep-protocol gives a named
+  value's name with its number, and takes either; D-Bus gives the name.
+  Booleans stay 1 and 0, as `on` does. Not done yet.
+- A reading can be made of some bits of its attribute: `heating` is 1
+  while ThermostatRunningState says the thermostat heats. Not done yet.
+- Readings whose attribute the ZCL lets clients write, such as a
+  thermostat's setpoint and mode, are set by writing it (Write
+  Attributes), as others are by a command of their cluster; within the
+  attribute's range, the device's own limits where it gives them (a
+  thermostat's MinHeatSetpointLimit and MaxHeatSetpointLimit, read with
+  the other bounds), or the names of its values. Not done yet.
+
+### Thermostats
+
+- The Thermostat cluster's readings, for any device that has it:
+  `temperature` (LocalTemperature, °C), `heating_setpoint`
+  (OccupiedHeatingSetpoint, °C, settable), `mode` (SystemMode, named,
+  settable), `heating` (ThermostatRunningState's heat bits), and
+  `heating_demand` (PIHeatingDemand, %), `temperature_calibration`
+  (LocalTemperatureCalibration, °C, settable, ±2.5 °C as the ZCL says).
+  Its setup binds the cluster and reports the temperature, the setpoint,
+  the mode and the running state, as zigbee-herdsman-converters does.
+  Not done yet.
+- The weekly schedule, the setpoints a thermostat follows in `auto`
+  mode: the Thermostat cluster's Set Weekly Schedule and Get Weekly
+  Schedule commands, for any device that has it.
+  `skep_set_schedule()` sets the days given to a list of transitions (a
+  time of day, a heating setpoint); `skep_get_schedule()` asks a day's,
+  which `SKEP_EVENT_REQUEST_DONE` gives. A day at a time, since the ZCL
+  answers a request for several days with as many responses, and one
+  request has one end. Heating only: cooling setpoints are skipped.
+  How many transitions a day takes is the device's: it refuses more.
+  skep-protocol's `schedule` and `set_schedule`, and `skep schedule`.
+  Not done yet.
+
+### Time
+
+- Devices with a clock, such as a thermostat that follows its schedule,
+  read the time from the coordinator's Time cluster. libskep does no I/O,
+  so the application passes the wall-clock time and its time zone's
+  offset from UTC (`skep_set_time()`), as it passes its monotonic clock,
+  and libskep counts on from them. skepd reads them from the system,
+  the offset with libc's `localtime_r()`, already linked for libskep's
+  `malloc()`, which knows the `TZ` variable and `/etc/localtime`; it
+  sets them again every hour, which follows a change of daylight saving
+  within the hour. The time is only as right as the machine's clock: a
+  board without a battery-backed clock has the wrong time until it gets
+  it from the network. Not done yet.
+- libskep answers reads of the Time cluster: Time (UTC, seconds since
+  2000 as the ZCL says), TimeStatus (master, synchronized), TimeZone
+  (the offset, daylight saving included, so that DstShift is 0),
+  StandardTime and LocalTime. Without the time, and for the clusters the
+  coordinator does not serve, it answers UNSUPPORTED_ATTRIBUTE, rather
+  than the Default Response of success it answered every read with.
+  Not done yet.
+- Some models count from 1970 rather than 2000: Sonoff's TRVZB, as
+  zigbee-herdsman-converters answers it. That is a quirk of the model's
+  entry. Not done yet.
+- Not chosen: the daylight saving rules (DstStart, DstEnd), which would
+  take the time zone database into libskep; giving the offset with
+  daylight saving included says the same to devices, until the next
+  change, after which they read the time again.
+
+### Sonoff
+
+- Sonoff's cluster 0xFC11, for the devices of Sonoff's manufacturer code
+  (0x1286) that have it: `child_lock`, `open_window` (heating stops when
+  the temperature drops fast, an open window), `frost_protection` (°C),
+  `valve_opening_degree` and `valve_closing_degree` (%),
+  `temperature_sensor` (`internal` or `external`, named, and
+  `external_offline` when the external one is silent),
+  `external_temperature` (°C, the temperature the valve takes from
+  another sensor), `temperature_accuracy` (°C, how far below the
+  setpoint the valve opens again), `smart_temperature_control` (its PID
+  control, a bit of a bitmap), `temporary_mode` (`boost` or `timer`,
+  named), `temporary_mode_duration` (minutes) and
+  `temporary_mode_temperature` (°C), all settable, and the valve's motor
+  settings, read only. Their attributes are ported from
+  zigbee-herdsman-converters' TRVZB definition. Not done yet.
+- The TRVZB's entry: its temperature calibration spans ±12.7 °C, and it
+  counts time from 1970. Not done yet.
+
 ## skepd
 
 - The only process that opens the dongle, and the one doing all of
@@ -844,10 +964,6 @@ Power, RCP drivers, and a device database like Zigbee2MQTT's.
 ## Open questions
 
 - Configuration file format.
-- Wall-clock time: some devices read the current time from the
-  coordinator (Time cluster). libskep only knows a monotonic clock, so the
-  application would have to pass the wall-clock time as well. None of the
-  version 1 devices is known to need it.
 
 ## References
 
