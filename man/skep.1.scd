@@ -209,6 +209,10 @@ skep set bulb off
 skep set bulb level 30 --transition 2
 skep set bulb color "#ff8000"
 skep off plug
+skep schedule valve mon-fri 00:00/16 07:00/19 10:00/16 17:00/19 23:00/16
+skep schedule valve sat,sun 00:00/16 07:00/19 23:00/16
+skep set valve mode auto
+skep schedule valve
 skep --json watch | jq -c 'select(.event == "attributes")'
 ```
 
