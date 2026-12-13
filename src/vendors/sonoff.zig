@@ -147,3 +147,21 @@ pub const definitions = [_]readings.Definition{
   motor(0x6006, "valve_closing_limit_voltage", "mV"),
   motor(0x6007, "valve_motor_running_voltage", "mV"),
 };
+
+test "Sonoff's switches are yes or no, its quantities are not" {
+  const std = @import("std");
+  var booleans: usize = 0;
+  for (&definitions) |*d| {
+    const yes_no = readings.isBoolean(d);
+    const expected = for ([_][]const u8{
+      "open_window",
+      "child_lock",
+      "smart_temperature_control",
+    }) |name| {
+      if (std.mem.eql(u8, d.name, name)) break true;
+    } else false;
+    try std.testing.expectEqual(expected, yes_no);
+    booleans += @intFromBool(yes_no);
+  }
+  try std.testing.expectEqual(3, booleans);
+}

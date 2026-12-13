@@ -274,15 +274,18 @@ them: "true", "12", "0x0c", "1.5".
 
 *set* {"device", "reading": _name_, "value": ..., "endpoint", "transition"}
 	Set a reading of the device (see *READINGS*) to a value in its unit: a
-	number, or true or false for "on", or one of the "values" of a reading
-	whose values are names, such as "heat" for a thermostat's "mode". Or set
+	number; true or false, or the words "yes" or "no", "on" or "off", for a
+	reading that is a yes or a no, such as "on" or a valve's "child_lock";
+	or one of the "values" of a reading whose values are names, such as
+	"heat" for a thermostat's "mode". Or set
 	a light's colour, with the reading "color" and an sRGB colour as
 	"#rrggbb"; its brightness is the "level"'s. "endpoint" is the first one
 	with the reading when left out. "transition" is how long, in seconds, a
 	light takes to get there: 0 by default, 6553.4 at most. A value outside
 	the reading's "min" and "max", or that is not one of its "values", is
-	*ERANGE*, with the "range": {"reading", "min", "max", "unit"}, or
-	{"reading", "values"}. A reading that cannot be set is *ENOTSUP*, one
+	*ERANGE*, with the "range": {"reading", "min", "max", "unit"},
+	{"reading", "values"}, or {"reading", "boolean": true}. A reading that
+	cannot be set is *ENOTSUP*, one
 	the endpoint does not have *ENOENT*, both with what the device has
 	"settable", and a device whose interview is not done *EAGAIN*.
 	Result: {"status": _ZCL status_}, the status of the device's Default
@@ -397,20 +400,27 @@ Some readings' values are names rather than numbers, such as a thermostat's
 {"id": 28, "type": "enum8", "value": 4, "reading": "mode", "scaled": 4, "unit": "", "value_name": "heat"}
 ```
 
-The readings, and their units: "on" (1 or 0, no unit), "level" (%),
+A reading that is a yes or a no rather than a quantity says so with
+"boolean": true, and its "scaled" is 1 or 0:
+
+```
+{"id": 0, "type": "bool", "value": true, "reading": "on", "scaled": 1, "unit": "", "boolean": true}
+```
+
+The readings, and their units: "on" (yes or no), "level" (%),
 "color_temperature" (K), "hue" (°), "saturation" (%), "color_x" and
 "color_y" (the colour's CIE 1931 chromaticity, no unit), "temperature" (°C),
 "humidity" (%), "pressure" (hPa), "battery" (%), "battery_voltage" (V),
 "power" (W), "energy" (kWh), "voltage" (V), "current" (A), "power_factor"
 (no unit) and "frequency" (Hz); a thermostat's "temperature" (°C),
 "heating_setpoint" (°C), "mode" (0 off, 1 auto, 3 cool, 4 heat, 5
-emergency heating, 6 precooling, 7 fan only, 8 dry, 9 sleep), "heating" (1
-or 0), "heating_demand" (%) and "temperature_calibration" (°C); and those
+emergency heating, 6 precooling, 7 fan only, 8 dry, 9 sleep), "heating"
+(yes or no), "heating_demand" (%) and "temperature_calibration" (°C); and those
 of Sonoff's valves: "temperature_sensor" (0 internal, 1 external, 2
 external_offline), "external_temperature" (°C), "open_window" and
-"child_lock" (1 or 0), "frost_protection" (°C), "valve_opening_degree" and
+"child_lock" (yes or no), "frost_protection" (°C), "valve_opening_degree" and
 "valve_closing_degree" (%), "temperature_accuracy" (°C),
-"smart_temperature_control" (1 or 0), "temporary_mode" (0 boost, 1 timer),
+"smart_temperature_control" (yes or no), "temporary_mode" (0 boost, 1 timer),
 "temporary_mode_duration" (min), "temporary_mode_temperature" (°C),
 "idle_steps", "closing_steps" (no unit) and "valve_opening_limit_voltage",
 "valve_closing_limit_voltage", "valve_motor_running_voltage" (mV). Newer
@@ -420,8 +430,9 @@ versions of skepd name more. A value the ZCL reserves for "invalid", such as
 A device's "readings" are those it can be read for, what matters most
 first, once its interview found its clusters. Each has the "endpoint",
 "cluster" and "id" to *read* it, its "reading" and "unit", "settable":
-true if *set* can set it, with the "min" and "max" values it takes, the
-"values" a reading whose values are names takes, by name, and the "type",
+true if *set* can set it, with the "min" and "max" values it takes,
+"boolean": true for a yes or a no, which has neither, the "values" a
+reading whose values are names takes, by name, and the "type",
 "value", "scaled", "value_name" and "time" of the last value the device
 reported or was read for, if any:
 

@@ -186,10 +186,13 @@ pub fn readingsMember(p: *Protocol, j: *Stringify, a: std.mem.Allocator, device:
     if (source.settable != 0) {
       try j.objectField("settable");
       try j.write(true);
-      try j.objectField("min");
-      try j.write(source.min);
-      try j.objectField("max");
-      try j.write(source.max);
+      // A yes or a no has no range.
+      if (source.boolean == 0) {
+        try j.objectField("min");
+        try j.write(source.min);
+        try j.objectField("max");
+        try j.write(source.max);
+      }
     }
     const key: Readings.Source = .{
       .device = device,
@@ -215,6 +218,7 @@ pub fn readingsMember(p: *Protocol, j: *Stringify, a: std.mem.Allocator, device:
         source.unit,
         last.scaled,
         valueName(p, device, source.endpoint, source.name, last.scaled),
+        source.boolean != 0,
       );
       var buffer: [32]u8 = undefined;
       try j.objectField("time");
@@ -224,20 +228,25 @@ pub fn readingsMember(p: *Protocol, j: *Stringify, a: std.mem.Allocator, device:
       try j.write(std.mem.span(source.name));
       try j.objectField("unit");
       try j.write(std.mem.span(source.unit));
+      if (source.boolean != 0) {
+        try j.objectField("boolean");
+        try j.write(true);
+      }
     }
     try j.endObject();
   }
   try j.endArray();
 }
 
-/// The members of an attribute's reading: its name, its value in its unit, and its unit; and the
-/// value's name, for a reading whose values are names.
+/// The members of an attribute's reading: its name, its value in its unit, and its unit; the
+/// value's name, for a reading whose values are names; and that it is a yes or a no, if so.
 pub fn readingMembers(
   j: *Stringify,
   name: [*c]const u8,
   unit: [*c]const u8,
   scaled: f64,
   value_name: ?[]const u8,
+  boolean: bool,
 ) !void {
   try j.objectField("reading");
   try j.write(std.mem.span(name));
@@ -252,6 +261,10 @@ pub fn readingMembers(
   if (value_name) |n| {
     try j.objectField("value_name");
     try j.write(n);
+  }
+  if (boolean) {
+    try j.objectField("boolean");
+    try j.write(true);
   }
 }
 

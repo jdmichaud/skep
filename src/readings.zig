@@ -33,6 +33,18 @@ pub const Definition = struct {
   set: ?Set = null,
 };
 
+/// Whether a reading is a yes or a no, 1 or 0, rather than a quantity: one made of bits of its
+/// attribute, set by On and Off, or written as a ZCL boolean.
+pub fn isBoolean(definition: *const Definition) bool {
+  if (definition.mask != 0) return true;
+  const set = definition.set orelse return false;
+  return switch (set) {
+    .on_off => true,
+    .write => |w| w.type == zcl.Type.boolean,
+    .move => false,
+  };
+}
+
 /// A value of a reading whose values are names, such as a thermostat's mode.
 pub const Named = struct {
   value: i64,
@@ -122,6 +134,8 @@ pub const Reading = struct {
   name: [*:0]const u8,
   unit: [*:0]const u8,
   value: f64,
+  /// A yes or a no.
+  boolean: bool = false,
 };
 
 /// `struct skep_reading_source`.
@@ -130,6 +144,7 @@ pub const CSource = extern struct {
   cluster: u16,
   attribute: u16,
   settable: u8,
+  boolean: u8 = 0,
   name: [*:0]const u8,
   unit: [*:0]const u8,
   min: f64 = 0,
@@ -378,6 +393,7 @@ pub fn read(definition: *const Definition, value: zcl.Value) ?Reading {
       .name = definition.name.ptr,
       .unit = definition.unit.ptr,
       .value = if (value.v.u & definition.mask != 0) 1 else 0,
+      .boolean = true,
     };
   }
   const raw: f64 = switch (kind) {
@@ -404,6 +420,7 @@ pub fn read(definition: *const Definition, value: zcl.Value) ?Reading {
     .name = definition.name.ptr,
     .unit = definition.unit.ptr,
     .value = if (definition.inverse) definition.divisor / raw else raw / definition.divisor,
+    .boolean = isBoolean(definition),
   };
 }
 

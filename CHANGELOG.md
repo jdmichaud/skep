@@ -49,6 +49,12 @@ publishes the section of each released version as its release notes.
 
 ### Changed
 
+- Readings that are a yes or a no, such as `on`, a thermostat's
+  `heating` or a valve's `child_lock`, say so: `boolean` in
+  `struct skep_reading` and `struct skep_reading_source`, `"boolean":
+  true` in skep-protocol, where `set` takes `yes`, `no`, `on` and `off`
+  for them. `skep` shows them as yes or no. On D-Bus they are booleans:
+  `on` was a double, 1 or 0.
 - Requests to sleepy devices, such as radiator valves, go out at once:
   the device's parent holds them until it polls, within seconds for a
   valve. Only a device that does not pick one up, as a sensor that

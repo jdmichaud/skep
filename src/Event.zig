@@ -124,6 +124,7 @@ pub const CReading = extern struct {
   name: [*:0]const u8,
   unit: [*:0]const u8,
   value: f64,
+  boolean: u8 = 0,
   reserved: [2]u64 = @splat(0),
 };
 

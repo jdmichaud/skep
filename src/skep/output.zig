@@ -368,13 +368,14 @@ pub fn writeReading(w: *Io.Writer, r: std.json.Value, style: Style) !void {
     }
     return w.writeAll(text(named));
   }
-  if (eq(name, "on")) {
-    return w.writeAll(
-      switch (style) {
-        .table => if (scaled != 0) "yes" else "no",
-        .summary => if (scaled != 0) "on" else "off",
-      },
-    );
+  // A yes or a no; "on" in a summary reads on or off by itself.
+  if (boolean(field(r, "boolean")) orelse eq(name, "on")) {
+    const yes = scaled != 0;
+    if (style == .summary and eq(name, "on")) return w.writeAll(if (yes) "on" else "off");
+    if (style == .summary) {
+      try w.print("{s} ", .{ name });
+    }
+    return w.writeAll(if (yes) "yes" else "no");
   }
   if (style == .summary) {
     try w.print("{s} ", .{ name });
@@ -460,6 +461,12 @@ pub fn writeError(w: *Io.Writer, command: []const u8, e: std.json.Value) !void {
         try w.print(" {s}", .{ unit });
       }
       return w.writeByte('\n');
+    }
+    if (boolean(field(range, "boolean")) orelse false) {
+      return w.print("skep {s}: {s} takes yes or no\n", .{
+        command,
+        text(field(range, "reading")),
+      });
     }
     // A reading whose values are names: those it takes.
     if (field(range, "values") != null) {
@@ -867,6 +874,34 @@ test "skepd's errors are worded from their data" {
     try writeError(&w, "set", e.value);
     try testing.expectEqualStrings(case[1], w.buffered());
   }
+}
+
+test "a reading that is a yes or a no is written so" {
+  const lock = try std.json.parseFromSlice(
+    std.json.Value,
+    testing.allocator,
+    "{\"reading\": \"child_lock\", \"scaled\": 0, \"unit\": \"\", \"boolean\": true}",
+    .{},
+  );
+  defer lock.deinit();
+  var buffer: [64]u8 = undefined;
+  var w: Io.Writer = .fixed(&buffer);
+  try writeReading(&w, lock.value, .table);
+  try testing.expectEqualStrings("no", w.buffered());
+  w = .fixed(&buffer);
+  try writeReading(&w, lock.value, .summary);
+  try testing.expectEqualStrings("child_lock no", w.buffered());
+
+  const range = try std.json.parseFromSlice(
+    std.json.Value,
+    testing.allocator,
+    "{\"code\": \"ERANGE\", \"range\": {\"reading\": \"child_lock\", \"boolean\": true}}",
+    .{},
+  );
+  defer range.deinit();
+  w = .fixed(&buffer);
+  try writeError(&w, "set", range.value);
+  try testing.expectEqualStrings("skep set: child_lock takes yes or no\n", w.buffered());
 }
 
 test "a reading whose values are names is written by its name" {

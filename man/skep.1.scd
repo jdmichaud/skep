@@ -91,7 +91,8 @@ to drive the terminal, nor to forge lines.
 	Set a reading: a light's *level*, such as 50%; its *color_temperature*,
 	such as 2700K; its *hue* or *saturation*; a thermostat's
 	*heating_setpoint*, such as 19.5, or its *mode*, by name: *heat*, *auto*
-	or *off*. Or set a light's colour: *color* and an sRGB colour, such as
+	or *off*; a reading that is a yes or a no, such as a valve's
+	*child_lock*, with *yes* or *no*. Or set a light's colour: *color* and an sRGB colour, such as
 	#ff8000, whose brightness is the level's. A light takes _seconds_ to get
 	there, 0 by default. A value outside what the device takes is refused,
 	with the range it takes, or the names.

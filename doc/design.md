@@ -555,12 +555,26 @@ themselves.
   `off`, `auto`, `heat`, and so on. Their value stays the attribute's
   number, as the C API gives every reading, and
   `skep_device_get_reading_values()` lists the names of a reading's
-  values, which clients show and take. Booleans stay 1 and 0, as `on`
-  does.
+  values, which clients show and take.
   - skep-protocol gives a named value's name with its number
     (`value_name`), and a reading's names (`values`), and `set` takes a
     name or a number; D-Bus gives the name, a string where other readings
     are doubles.
+- Some readings are a yes or a no rather than a quantity: `on`, a
+  thermostat's `heating`, a valve's `child_lock`. Their value is 1 or 0,
+  and they say what they are (`boolean` in `struct skep_reading` and
+  `struct skep_reading_source`), so that clients show and take a yes or a
+  no without knowing each by name. libskep tells from the definition:
+  bits of an attribute, a reading set by On and Off, or one written as a
+  ZCL boolean.
+  - skep-protocol says `"boolean": true`, keeps `scaled` a number, and
+    `set` takes true and false or the words; D-Bus gives a boolean.
+  - Not chosen: names for the two values ("no", "yes"), as a mode has.
+    D-Bus would give strings where it has a boolean type, and `on` would
+    stay a case apart or change to a string too. Nor the CLI guessing
+    from a range of 0 to 1: `heating`, which is not set, has no range.
+  - Before: only `skep` knew, and only `on`, by its name; the others
+    read 1 and 0.
 - A reading can be made of some bits of its attribute: `heating` is 1
   while ThermostatRunningState says the thermostat heats.
 - Readings whose attribute the ZCL lets clients write, such as a

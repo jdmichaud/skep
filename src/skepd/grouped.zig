@@ -272,6 +272,7 @@ fn answer(p: *Protocol, m: *Protocol.Message, group: *const Group) !void {
         source.unit,
         last.?.scaled,
         describe.valueName(p, group.device, source.endpoint, source.name, last.?.scaled),
+        source.boolean != 0,
       );
       var buffer: [32]u8 = undefined;
       try j.objectField("time");

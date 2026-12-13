@@ -608,18 +608,22 @@ int skep_event_get_attribute(const skep_event *event, size_t index, struct skep_
  * The names and units are UTF-8 strings that stay valid as long as the
  * program runs:
  *
- *   on (1 or 0, no unit), level (%), color_temperature (K), hue (°),
+ *   on (yes or no), level (%), color_temperature (K), hue (°),
  *   saturation (%), color_x and color_y (CIE 1931, no unit),
  *   temperature (°C), humidity (%), pressure (hPa), battery (%),
  *   battery_voltage (V), power (W), energy (kWh), voltage (V),
  *   current (A), power_factor (no unit), frequency (Hz).
  *
  * Newer versions of libskep name more readings.
+ *
+ * A reading that is a yes or a no, such as "on" or a valve's
+ * "child_lock", says so (boolean), and its value is 1 or 0.
  */
 struct skep_reading {
   const char *name;
   const char *unit; /* "" for none */
   double value;
+  uint8_t boolean;      /* 1 for a yes or a no, whose value is 1 or 0 */
   uint64_t reserved[2]; /* for later versions */
 };
 
@@ -892,6 +896,7 @@ struct skep_reading_source {
   uint16_t cluster;
   uint16_t attribute;
   uint8_t settable; /* 1 if skep_set_reading() can set it */
+  uint8_t boolean;  /* 1 for a yes or a no, whose value is 1 or 0 */
   const char *name;
   const char *unit;
   /* For those that can be set: the values they take, in their unit, such

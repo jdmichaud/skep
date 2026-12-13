@@ -53,7 +53,7 @@ are done with the owner's word.
 - [x] (2026-12-13) `skep schedule`: a day of a thermostat that cannot be asked, and
       that libskep never learnt, says so in words, not "refused, status
       0x81".
-- [ ] Readings that are yes or no (`heating`, `open_window`,
+- [x] (2026-12-13) Readings that are yes or no (`heating`, `open_window`,
       `child_lock`, `smart_temperature_control`) are shown as `on` is.
 - [x] (2026-12-13) `skep schedule` leaves out the transitions a thermostat repeats to
       fill its six.

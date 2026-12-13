@@ -46,7 +46,8 @@ The properties of *zigbee.Skep1.Device*, which are read-only:
 *Readings* (a{sv})
 	The last value of each reading the device reported or was read for, by
 	the reading's name, such as "temperature", as a double in the reading's
-	unit: °C for a temperature, 1 or 0 for "on"; or as a string, the
+	unit, °C for a temperature; as a boolean, for a reading that is a yes
+	or a no, such as "on" or a valve's "child_lock"; or as a string, the
 	value's name, for a reading whose values are names, such as a
 	thermostat's "mode", "heat". skep-protocol(7) lists the readings and
 	their units under READINGS. A reading is of the device's

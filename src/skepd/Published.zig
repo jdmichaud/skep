@@ -192,6 +192,8 @@ fn readingsOf(protocol: *Protocol, a: std.mem.Allocator, ieee: u64) error{
         last.scaled,
       )) |n|
         .{ .string = n }
+      else if (source.boolean != 0)
+        .{ .boolean = last.scaled != 0 }
       else
         .{ .double = last.scaled };
       try entries.append(a, .{ .key = .{ .string = name }, .value = .{ .variant = value } });
@@ -202,6 +204,16 @@ fn readingsOf(protocol: *Protocol, a: std.mem.Allocator, ieee: u64) error{
 
 const testing = std.testing;
 const TestBench = Protocol.TestBench;
+
+/// What a device's Readings say of `reading`, a yes or a no, if anything.
+fn yesOf(p: *const Published, ieee: u64, reading: []const u8) ?bool {
+  var path: [root.len + 32]u8 = undefined;
+  const readings = p.bus.get(pathOf(&path, ieee), device_interface, "Readings") orelse return null;
+  for (readings.dict.entries) |entry| {
+    if (std.mem.eql(u8, entry.key.string, reading)) return entry.value.variant.boolean;
+  }
+  return null;
+}
 
 /// What a device's Readings say of `reading`, if anything.
 fn readingOf(p: *const Published, ieee: u64, reading: []const u8) ?f64 {
@@ -255,7 +267,7 @@ test "a device is published once it joins, with its readings and its name, until
   );
   try testing.expectEqualStrings("", published.bus.get(device, device_interface, "Name").?.string);
   // Read by skepd once it was set up.
-  try testing.expectEqual(1, readingOf(&published, ieee, "on"));
+  try testing.expectEqual(true, yesOf(&published, ieee, "on"));
   try testing.expectEqual(100, readingOf(&published, ieee, "level"));
   try testing.expectEqual(null, readingOf(&published, ieee, "hue"));
 
@@ -271,7 +283,7 @@ test "a device is published once it joins, with its readings and its name, until
     "lamp",
     published.bus.get(device, device_interface, "Name").?.string,
   );
-  try testing.expectEqual(0, readingOf(&published, ieee, "on"));
+  try testing.expectEqual(false, yesOf(&published, ieee, "on"));
 
   // The dongle unplugged: no readings, for clients of the socket too, until the network is back
   // up and the bulb is read again.
@@ -279,7 +291,7 @@ test "a device is published once it joins, with its readings and its name, until
   for (0..2) |_| {
     bench.pump();
   }
-  try testing.expectEqual(null, readingOf(&published, ieee, "on"));
+  try testing.expectEqual(null, yesOf(&published, ieee, "on"));
   try testing.expectEqual(null, readingOf(&published, ieee, "level"));
   _ = bench.received(&buffer);
   bench.ask("{\"id\": 3, \"method\": \"device\", \"params\": {\"device\": \"lamp\"}}\n");

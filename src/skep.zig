@@ -211,7 +211,12 @@ export fn skep_event_get_reading(
 ) c_int {
   if (index >= event.attribute_count) return err(.INVAL);
   const r = event.attribute_readings[index] orelse return err(.NOENT);
-  reading.* = .{ .name = r.name, .unit = r.unit, .value = r.value };
+  reading.* = .{
+    .name = r.name,
+    .unit = r.unit,
+    .value = r.value,
+    .boolean = @intFromBool(r.boolean),
+  };
   return 0;
 }
 
@@ -243,6 +248,7 @@ export fn skep_device_get_readings(
           .cluster = definition.cluster,
           .attribute = definition.attribute,
           .settable = @intFromBool(definition.set != null),
+          .boolean = @intFromBool(readings.isBoolean(definition)),
           .min = settable_range[0],
           .max = settable_range[1],
           .name = definition.name.ptr,
@@ -1936,6 +1942,9 @@ test "a bulb's readings and colour are set by its clusters' commands" {
   );
   try testing.expectEqualStrings("on", std.mem.span(sources[0].name));
   try testing.expectEqual(1, sources[0].settable);
+  // A yes or a no, which a level is not.
+  try testing.expectEqual(1, sources[0].boolean);
+  try testing.expectEqual(0, sources[1].boolean);
   try testing.expectEqualStrings("color_x", std.mem.span(sources[5].name));
   try testing.expectEqual(0, sources[5].settable);
 
@@ -2047,6 +2056,7 @@ test "a device that joins is interviewed, set up, and reports" {
   try testing.expectEqualStrings("temperature", std.mem.span(reading.name));
   try testing.expectEqualStrings("°C", std.mem.span(reading.unit));
   try testing.expectEqual(22.43, reading.value);
+  try testing.expectEqual(0, reading.boolean);
   try testing.expectEqual(err(.INVAL), skep_event_get_reading(report, 1, &reading));
 
   // What it can be read for: its clusters' readings.
@@ -2718,6 +2728,7 @@ test {
   _ = @import("readings.zig");
   _ = @import("profile.zig");
   _ = @import("vendors.zig");
+  _ = @import("vendors/sonoff.zig");
   _ = @import("clock.zig");
   _ = @import("schedule.zig");
   _ = @import("driver/driver.zig");

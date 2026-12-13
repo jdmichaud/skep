@@ -207,7 +207,14 @@ pub fn writeAttributes(
         reading.name,
         reading.value,
       );
-      try describe.readingMembers(j, reading.name, reading.unit, reading.value, named);
+      try describe.readingMembers(
+        j,
+        reading.name,
+        reading.unit,
+        reading.value,
+        named,
+        reading.boolean != 0,
+      );
     }
     try j.endObject();
   }

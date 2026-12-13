@@ -855,8 +855,26 @@ test "a device joins, is described and set, gets a name, and is removed" {
   try expectContains(got, "\"range\":{\"reading\":\"color_temperature\"");
   try expectContains(
     got,
-    "{\"id\":6,\"result\":{\"status\":0,\"attributes\":[{\"id\":0,\"status\":0,\"type\":\"bool\",\"value\":true,\"reading\":\"on\"",
+    "{\"id\":6,\"result\":{\"status\":0,\"attributes\":[{\"id\":0,\"status\":0,\"type\":\"bool\",\"value\":true,\"reading\":\"on\",\"scaled\":1,\"unit\":\"\",\"boolean\":true}",
   );
+
+  // A yes or a no is set in words too, and takes nothing else.
+  bench.ask(
+    "{\"id\": 61, \"method\": \"set\", \"params\": {\"device\": \"lamp\", \"reading\": \"on\", \"value\": \"no\"}}\n",
+  );
+  bench.ask(
+    "{\"id\": 62, \"method\": \"set\", \"params\": {\"device\": \"lamp\", \"reading\": \"on\", \"value\": \"maybe\"}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(got, "{\"id\":61,\"result\":{\"status\":0}}");
+  try expectContains(got, "{\"id\":62,\"error\":{\"code\":\"ERANGE\"");
+  try expectContains(got, "\"range\":{\"reading\":\"on\",\"boolean\":true}");
+  // Off, On/Off's command 0.
+  const off = bench.sim().sent[bench.sim().sent_len - 1];
+  try testing.expectEqual(0x00, off.bytes()[2]);
 
   // Removed: gone with its name, which its event still gives.
   bench.ask("{\"id\": 7, \"method\": \"remove\", \"params\": {\"device\": \"lamp\"}}\n");

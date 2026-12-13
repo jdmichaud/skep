@@ -475,8 +475,14 @@ pub fn set(
       .integer => |i| @floatFromInt(i),
       .float => |f| f,
       .bool => |b| if (b) 1 else 0,
-      // One of the names of a named reading's values.
+      // Yes or no in words, for a reading that is one; else one of the names of a named
+      // reading's values.
       .string => |s| named: {
+        if (try isBoolean(p, a, setting.device, setting.endpoint, reading)) {
+          if (wordOf(s)) |yes| break :named if (yes) 1 else 0;
+          const json = try rangeOf(p, a, setting.device, setting.endpoint, reading);
+          return p.failWith("ERANGE", "range", json, "{s} is yes or no", .{ reading });
+        }
         var buffer: [describe.max_value_names]c.struct_skep_reading_value = undefined;
         for (describe.valueNames(p, setting.device, setting.endpoint, name, &buffer)) |v| {
           if (std.mem.eql(u8, std.mem.span(v.name), s)) break :named v.value;
@@ -555,6 +561,32 @@ pub fn endpointWith(
 
 /// The values a settable reading takes, as the "range" of an error: {"reading", "min", "max",
 /// "unit"}, or {"reading", "values"} for one whose values are names.
+/// Whether a reading of a device is a yes or a no.
+fn isBoolean(
+  p: *Protocol,
+  a: std.mem.Allocator,
+  ieee: u64,
+  endpoint: u8,
+  name: []const u8,
+) Error!bool {
+  for (try sourcesOf(p, a, ieee)) |source| {
+    if (source.endpoint != endpoint or !std.mem.eql(u8, std.mem.span(source.name), name)) continue;
+    return source.boolean != 0;
+  }
+  return false;
+}
+
+/// A yes or a no in words, as clients may give one.
+fn wordOf(s: []const u8) ?bool {
+  for ([_][]const u8{ "yes", "on", "true", "1" }) |word| {
+    if (std.ascii.eqlIgnoreCase(s, word)) return true;
+  }
+  for ([_][]const u8{ "no", "off", "false", "0" }) |word| {
+    if (std.ascii.eqlIgnoreCase(s, word)) return false;
+  }
+  return null;
+}
+
 pub fn rangeOf(
   p: *Protocol,
   a: std.mem.Allocator,
@@ -578,6 +610,11 @@ pub fn rangeOf(
         try j.write(std.mem.span(v.name));
       }
       try j.endArray();
+      break;
+    }
+    if (source.boolean != 0) {
+      try j.objectField("boolean");
+      try j.write(true);
       break;
     }
     try j.objectField("min");
