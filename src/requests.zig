@@ -370,7 +370,7 @@ pub fn ended(
     .read => if (h.command == zcl.Command.read_attributes_response) {
       event.setAttributes(.read_response, frame.payload);
       if (ctx.state.?.device(e.device)) |d| {
-        event.addReadings(setup.entryOf(d).readings, e.frame.cluster);
+        event.addReadings(.of(d), e.frame.cluster);
       }
     },
     .write, .configure => {

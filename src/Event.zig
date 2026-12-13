@@ -6,6 +6,7 @@
 const std = @import("std");
 const CAllocator = @import("allocator.zig").CAllocator;
 const readings = @import("readings.zig");
+const Profile = @import("profile.zig");
 const zcl = @import("zcl.zig");
 
 const Event = @This();
@@ -109,11 +110,11 @@ pub fn addAttribute(event: *Event, a: zcl.Attribute) bool {
   return true;
 }
 
-/// Names the event's attributes that have a reading, those of the device's `definitions` first.
-pub fn addReadings(event: *Event, definitions: []const readings.Definition, cluster: u16) void {
+/// Names the event's attributes that have a reading, as the device's profile defines it.
+pub fn addReadings(event: *Event, profile: Profile, cluster: u16) void {
   for (event.attributes[0..event.attribute_count], 0..) |a, i| {
     if (a.status != zcl.Status.success) continue;
-    const definition = readings.find(definitions, cluster, a.id) orelse continue;
+    const definition = profile.definition(cluster, a.id) orelse continue;
     event.attribute_readings[i] = readings.read(definition, a.value);
   }
 }

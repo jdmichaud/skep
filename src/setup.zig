@@ -14,6 +14,7 @@ const State = @import("State.zig");
 const readings = @import("readings.zig");
 const driver_layer = @import("driver/driver.zig");
 const devices = @import("devices.zig");
+const Profile = @import("profile.zig");
 const exchange = @import("exchange.zig");
 const zcl = @import("zcl.zig");
 const zdo = @import("zdo.zig");
@@ -172,18 +173,14 @@ const BoundsRead = struct {
 /// of its readings that has bounds, in the tables' order, as `skep_device_get_readings()` lists
 /// them; null after the last.
 fn boundsRead(d: *const State.Device, index: usize) ?BoundsRead {
-  const own = entryOf(d).readings;
   var n: usize = 0;
   for (d.endpoints) |e| {
-    for ([_][]const readings.Definition{ &readings.standard, own }, 0..) |table, pass| {
-      for (table) |*listed| {
-        if (pass == 1 and readings.find(&.{}, listed.cluster, listed.attribute) != null) continue;
-        const definition = readings.find(own, listed.cluster, listed.attribute).?;
-        const bounds = readings.boundsOf(definition) orelse continue;
-        if (!e.hasInput(definition.cluster)) continue;
-        if (n == index) return .{ .endpoint = e.id, .cluster = definition.cluster, .ids = bounds };
-        n += 1;
-      }
+    var definitions = Profile.of(d).definitions();
+    while (definitions.next()) |definition| {
+      const bounds = readings.boundsOf(definition) orelse continue;
+      if (!e.hasInput(definition.cluster)) continue;
+      if (n == index) return .{ .endpoint = e.id, .cluster = definition.cluster, .ids = bounds };
+      n += 1;
     }
   }
   return null;
@@ -197,18 +194,12 @@ fn basicEndpoint(d: *const State.Device) u8 {
   return if (d.endpoints.len > 0) d.endpoints[0].id else 1;
 }
 
-/// The steps of a device's setup: its entry's, unless the application sets devices up itself.
+/// The steps of a device's setup: its profile's, unless the application sets devices up itself.
 fn stepsOf(ctx: *const Context, d: *const State.Device) []const devices.Step {
   return switch (ctx.options.setup) {
-    .full => entryOf(d).steps,
+    .full => Profile.of(d).steps(),
     .interview => &.{},
   };
-}
-
-/// The device's entry; one without steps for a model libskep does not know.
-pub fn entryOf(d: *const State.Device) *const devices.Entry {
-  const none: devices.Entry = .{ .model = "", .steps = &.{} };
-  return devices.find(d.model orelse return &none) orelse &none;
 }
 
 /// An exchange of the setup ended. Takes in the answer, then queues the next step.

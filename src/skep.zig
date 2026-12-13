@@ -14,6 +14,7 @@ const State = @import("State.zig");
 const requests = @import("requests.zig");
 const setup = @import("setup.zig");
 const readings = @import("readings.zig");
+const Profile = @import("profile.zig");
 pub const zcl = @import("zcl.zig");
 pub const sim = @import("driver/sim/sim.zig");
 const driver_layer = @import("driver/driver.zig");
@@ -221,31 +222,26 @@ export fn skep_device_get_readings(
   };
   if (!interviewed(d)) return err(.AGAIN);
   if (capacity > 0 and sources == null) return err(.INVAL);
-  const own = setup.entryOf(d).readings;
   var n: usize = 0;
-  // The standard readings, as the device scales them if it does its own way, then its others:
-  // in the tables' order, what matters most first.
-  for ([_][]const readings.Definition{ &readings.standard, own }, 0..) |definitions, pass| {
-    for (definitions) |*listed| {
-      if (pass == 1 and readings.find(&.{}, listed.cluster, listed.attribute) != null) continue;
-      const definition = readings.find(own, listed.cluster, listed.attribute).?;
-      for (d.endpoints) |e| {
-        if (!e.hasInput(definition.cluster)) continue;
-        const settable_range = readings.range(definition, limitsOf(d, e.id, definition));
-        if (n < capacity) {
-          sources.?[n] = .{
-            .endpoint = e.id,
-            .cluster = definition.cluster,
-            .attribute = definition.attribute,
-            .settable = @intFromBool(definition.set != null),
-            .min = settable_range[0],
-            .max = settable_range[1],
-            .name = definition.name.ptr,
-            .unit = definition.unit.ptr,
-          };
-        }
-        n += 1;
+  // What matters most first, as the profile lists them.
+  var definitions = Profile.of(d).definitions();
+  while (definitions.next()) |definition| {
+    for (d.endpoints) |e| {
+      if (!e.hasInput(definition.cluster)) continue;
+      const settable_range = readings.range(definition, limitsOf(d, e.id, definition));
+      if (n < capacity) {
+        sources.?[n] = .{
+          .endpoint = e.id,
+          .cluster = definition.cluster,
+          .attribute = definition.attribute,
+          .settable = @intFromBool(definition.set != null),
+          .min = settable_range[0],
+          .max = settable_range[1],
+          .name = definition.name.ptr,
+          .unit = definition.unit.ptr,
+        };
       }
+      n += 1;
     }
   }
   count.* = n;
@@ -543,7 +539,7 @@ export fn skep_set_reading(
     .endpoint => |e| e,
     .err => |code| return code,
   };
-  const definition = definitionOn(e.device, e.endpoint, std.mem.span(reading)) orelse
+  const definition = Profile.of(e.device).definitionNamed(e.endpoint, std.mem.span(reading)) orelse
     return err(.NOENT);
   if (definition.set == null) return err(.OPNOTSUPP);
   const limits = limitsOf(e.device, e.endpoint.id, definition);
@@ -609,23 +605,6 @@ fn endpointOf(ctx: *Context, setting: *const Setting) union(enum) {
     if (e.id == setting.endpoint) return .{ .endpoint = .{ .device = d, .endpoint = e } };
   }
   return .{ .err = err(.NOENT) };
-}
-
-/// The definition of a reading of an endpoint, by its name: the device's own, then the standard
-/// ones it does not replace.
-fn definitionOn(
-  d: *const State.Device,
-  e: *const State.Endpoint,
-  name: []const u8,
-) ?*const readings.Definition {
-  const own = setup.entryOf(d).readings;
-  for ([_][]const readings.Definition{ own, &readings.standard }) |definitions| {
-    for (definitions) |*listed| {
-      if (!std.mem.eql(u8, listed.name, name) or !e.hasInput(listed.cluster)) continue;
-      return readings.find(own, listed.cluster, listed.attribute).?;
-    }
-  }
-  return null;
 }
 
 fn sendSetting(
@@ -2029,6 +2008,7 @@ test {
   _ = @import("setup.zig");
   _ = @import("abi_test.zig");
   _ = @import("readings.zig");
+  _ = @import("profile.zig");
   _ = @import("driver/driver.zig");
   _ = @import("driver/ezsp/ezsp.zig");
   _ = @import("ezsp_fuzz.zig");

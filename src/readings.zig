@@ -243,11 +243,9 @@ pub const standard = [_]Definition{
   },
 };
 
-/// The definition of an attribute: the device's, then the standard one.
-pub fn find(device: []const Definition, cluster: u16, attribute: u16) ?*const Definition {
-  for (device) |*d| {
-    if (d.cluster == cluster and d.attribute == attribute) return d;
-  }
+/// The ZCL's definition of an attribute's reading, if it has one: a device's profile says which
+/// definition it takes.
+pub fn standardOf(cluster: u16, attribute: u16) ?*const Definition {
   for (&standard) |*d| {
     if (d.cluster == cluster and d.attribute == attribute) return d;
   }
@@ -380,7 +378,7 @@ fn transitionOf(seconds: f64) SettingError!u64 {
 const testing = std.testing;
 
 test "readings are scaled as the ZCL or the device says" {
-  const temperature = find(&.{}, 0x0402, 0x0000).?;
+  const temperature = standardOf(0x0402, 0x0000).?;
   try testing.expectEqual(21.54, read(temperature, .signed(zcl.Type.int16, 2154)).?.value);
   try testing.expectEqualStrings(
     "°C",
@@ -388,18 +386,18 @@ test "readings are scaled as the ZCL or the device says" {
   );
   // 0x8000: invalid.
   try testing.expectEqual(null, read(temperature, .signed(zcl.Type.int16, -0x8000)));
-  const battery = find(&.{}, 0x0001, 0x0021).?;
+  const battery = standardOf(0x0001, 0x0021).?;
   try testing.expectEqual(100, read(battery, .unsigned(zcl.Type.uint8, 200)).?.value);
   try testing.expectEqual(null, read(battery, .unsigned(zcl.Type.uint8, 0xff)));
   // Mireds, in kelvins.
-  const color_temperature = find(&.{}, 0x0300, 0x0007).?;
+  const color_temperature = standardOf(0x0300, 0x0007).?;
   try testing.expectEqual(4000, read(color_temperature, .unsigned(zcl.Type.uint16, 250)).?.value);
   try testing.expectEqual(null, read(color_temperature, .unsigned(zcl.Type.uint16, 0)));
-  const hue = find(&.{}, 0x0300, 0x0000).?;
+  const hue = standardOf(0x0300, 0x0000).?;
   try testing.expectApproxEqAbs(180, read(hue, .unsigned(zcl.Type.uint8, 127)).?.value, 1e-9);
-  const on = find(&.{}, 0x0006, 0x0000).?;
+  const on = standardOf(0x0006, 0x0000).?;
   try testing.expectEqual(1, read(on, .unsigned(zcl.Type.boolean, 1)).?.value);
-  // A device's own scale comes first.
+  // A device's own scale: the ZCL fixes none.
   const power: Definition = .{
     .cluster = 0x0b04,
     .attribute = 0x050b,
@@ -407,11 +405,8 @@ test "readings are scaled as the ZCL or the device says" {
     .unit = "W",
     .divisor = 10,
   };
-  try testing.expectEqual(
-    11.2,
-    read(find(&.{ power }, 0x0b04, 0x050b).?, .signed(zcl.Type.int16, 112)).?.value,
-  );
-  try testing.expectEqual(null, find(&.{}, 0x0b04, 0x050b));
+  try testing.expectEqual(11.2, read(&power, .signed(zcl.Type.int16, 112)).?.value);
+  try testing.expectEqual(null, standardOf(0x0b04, 0x050b));
 }
 
 fn expectArguments(command: Command, id: u8, arguments: []const u64) !void {
@@ -423,7 +418,7 @@ fn expectArguments(command: Command, id: u8, arguments: []const u64) !void {
 }
 
 test "readings are set by their clusters' commands, scaled back" {
-  const level = find(&.{}, 0x0008, 0x0000).?;
+  const level = standardOf(0x0008, 0x0000).?;
   // 50 %, over 1 s: Move to Level with On/Off.
   try expectArguments(try setting(level, 50, 1, null), 0x04, &.{ 127, 10 });
   try testing.expectError(error.OutOfRange, setting(level, 101, 0, null));
@@ -431,19 +426,19 @@ test "readings are set by their clusters' commands, scaled back" {
   try testing.expectError(error.Invalid, setting(level, 50, -1, null));
   try testing.expectError(error.Invalid, setting(level, std.math.nan(f64), 0, null));
   // 2700 K: 370 mireds.
-  try expectArguments(try setting(find(&.{}, 0x0300, 0x0007).?, 2700, 0, null), 0x0a, &.{ 370, 0 });
-  try testing.expectError(error.OutOfRange, setting(find(&.{}, 0x0300, 0x0007).?, 0, 0, null));
+  try expectArguments(try setting(standardOf(0x0300, 0x0007).?, 2700, 0, null), 0x0a, &.{ 370, 0 });
+  try testing.expectError(error.OutOfRange, setting(standardOf(0x0300, 0x0007).?, 0, 0, null));
   // 180°, the shortest way round.
   try expectArguments(
-    try setting(find(&.{}, 0x0300, 0x0000).?, 180, 0, null),
+    try setting(standardOf(0x0300, 0x0000).?, 180, 0, null),
     0x00,
     &.{ 127, 0, 0 },
   );
-  const on = find(&.{}, 0x0006, 0x0000).?;
+  const on = standardOf(0x0006, 0x0000).?;
   try expectArguments(try setting(on, 1, 0, null), 0x01, &.{});
   try expectArguments(try setting(on, 0, 0, null), 0x00, &.{});
   // A light's own range: 142 to 454 mireds, 2203 to 7042 K.
-  const color_temperature = find(&.{}, 0x0300, 0x0007).?;
+  const color_temperature = standardOf(0x0300, 0x0007).?;
   try testing.expectError(error.OutOfRange, setting(color_temperature, 1000, 0, .{ 142, 454 }));
   try expectArguments(try setting(color_temperature, 2700, 0, .{ 142, 454 }), 0x0a, &.{ 370, 0 });
   const kelvins = range(color_temperature, .{ 142, 454 });
@@ -451,7 +446,7 @@ test "readings are set by their clusters' commands, scaled back" {
   try testing.expectApproxEqAbs(7042.3, kelvins[1], 0.1);
   try testing.expectEqual(.{ 0, 100 }, range(level, null));
   // Not settable.
-  try testing.expectError(error.Invalid, setting(find(&.{}, 0x0402, 0x0000).?, 20, 0, null));
+  try testing.expectError(error.Invalid, setting(standardOf(0x0402, 0x0000).?, 20, 0, null));
 }
 
 test "colours are set by their chromaticity" {
@@ -465,8 +460,7 @@ test "colours are set by their chromaticity" {
 }
 
 test "a reading's limits are a device's bounds when they make a range" {
-  const temperature = find(
-    &.{},
+  const temperature = standardOf(
     zcl.Cluster.color_control,
     zcl.AttributeId.color_control.color_temperature_mireds,
   ).?;
@@ -483,6 +477,6 @@ test "a reading's limits are a device's bounds when they make a range" {
   // 0 mireds is no temperature; above the attribute's greatest is none either.
   try testing.expectEqual(null, deviceLimits(temperature, 0, 454));
   try testing.expectEqual(null, deviceLimits(temperature, 142, 0xffff));
-  const level = find(&.{}, zcl.Cluster.level_control, 0x0000).?;
+  const level = standardOf(zcl.Cluster.level_control, 0x0000).?;
   try testing.expectEqual(null, boundsOf(level));
 }
