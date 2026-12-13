@@ -378,8 +378,9 @@ The API is in [include/skep.h](../include/skep.h).
     exception: a rejection is ignored and the setup goes on. Zigbee2MQTT
     needs this for Tuya devices, which it asks for six Basic attributes,
     including 0xFFFE, ignoring an UNSUPPORTED_ATTRIBUTE answer
-    (`configureMagicPacket` in `src/lib/tuya.ts`). Not done yet: no
-    entry needs it.
+    (`configureMagicPacket` in `src/lib/tuya.ts`). The ZCL's setups are
+    such steps (see Device knowledge); a model's cannot be marked so yet,
+    since no entry needs it.
   - Each device records the version of the device table entry it was set
     up with. When the entry changes, for instance with a new libskep that
     corrects a reporting interval, the setup is redone. Not done yet.
