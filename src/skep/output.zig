@@ -320,6 +320,13 @@ pub const Style = enum { table, summary };
 pub fn writeReading(w: *Io.Writer, r: std.json.Value, style: Style) !void {
   const scaled = float(field(r, "scaled")) orelse return w.writeAll("-");
   const name = text(field(r, "reading"));
+  // A value that is a name, such as a thermostat's mode.
+  if (field(r, "value_name")) |named| {
+    if (style == .summary) {
+      try w.print("{s} ", .{ name });
+    }
+    return w.writeAll(text(named));
+  }
   if (eq(name, "on")) {
     return w.writeAll(
       switch (style) {
@@ -410,6 +417,16 @@ pub fn writeError(w: *Io.Writer, command: []const u8, e: std.json.Value) !void {
       const unit = text(field(range, "unit"));
       if (unit.len > 0) {
         try w.print(" {s}", .{ unit });
+      }
+      return w.writeByte('\n');
+    }
+    // A reading whose values are names: those it takes.
+    if (field(range, "values") != null) {
+      try w.print("skep {s}: {s} takes ", .{ command, text(field(range, "reading")) });
+      const names = items(field(range, "values"));
+      for (names, 0..) |name, i| {
+        const separator = if (i == 0) "" else if (i + 1 == names.len) " or " else ", ";
+        try w.print("{s}{s}", .{ separator, text(name) });
       }
       return w.writeByte('\n');
     }
@@ -798,6 +815,10 @@ test "skepd's errors are worded from their data" {
       "{\"code\": \"ENODEV\", \"message\": \"no device named lamp\"}",
       "skep set: no device named lamp\n",
     },
+    .{
+      "{\"code\": \"ERANGE\", \"message\": \"mode has no value warm\", \"range\": {\"reading\": \"mode\", \"values\": [\"off\", \"auto\", \"heat\"]}}",
+      "skep set: mode takes off, auto or heat\n",
+    },
   }) |case| {
     const e = try std.json.parseFromSlice(std.json.Value, testing.allocator, case[0], .{});
     defer e.deinit();
@@ -805,4 +826,21 @@ test "skepd's errors are worded from their data" {
     try writeError(&w, "set", e.value);
     try testing.expectEqualStrings(case[1], w.buffered());
   }
+}
+
+test "a reading whose values are names is written by its name" {
+  const mode = try std.json.parseFromSlice(
+    std.json.Value,
+    testing.allocator,
+    "{\"reading\": \"mode\", \"scaled\": 4, \"unit\": \"\", \"value_name\": \"heat\"}",
+    .{},
+  );
+  defer mode.deinit();
+  var buffer: [64]u8 = undefined;
+  var w: Io.Writer = .fixed(&buffer);
+  try writeReading(&w, mode.value, .table);
+  try testing.expectEqualStrings("heat", w.buffered());
+  w = .fixed(&buffer);
+  try writeReading(&w, mode.value, .summary);
+  try testing.expectEqualStrings("mode heat", w.buffered());
 }

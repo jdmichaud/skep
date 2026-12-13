@@ -408,6 +408,10 @@ pub const commands = [_]Command{
     \\  saturation <percent>         a light's saturation, such as 80%
     \\  color <#rrggbb>              a light's colour, in sRGB, such as #ff8000; its brightness
     \\                               is the level's
+    \\  heating_setpoint <degrees>    a thermostat's setpoint, such as 19.5
+    \\  mode <name>                  a thermostat's mode, such as heat, auto or off
+    \\
+    \\Others are numbers in their unit, or names: skep get lists a device's readings.
     ,
     .params = setParams,
   },
@@ -851,7 +855,7 @@ fn check(
         if (other.kind == .reading and k < before.len) break before[k];
       } else return null;
       switch (settingOf(reading, value)) {
-        .boolean, .number, .color => {},
+        .boolean, .number, .color, .name => {},
         .bad_boolean => return try std.fmt.allocPrint(a, "{s} takes yes or no, not \"{s}\"", .{
           reading,
           value,
@@ -889,13 +893,16 @@ const Setting = union(enum) {
   number: f64,
   /// 0xrrggbb.
   color: u32,
+  /// One of the names of a reading's values, such as a thermostat's mode, heat: skepd knows which.
+  name: []const u8,
   bad_boolean,
   bad_color,
   bad_number,
 };
 
 /// A colour as #rrggbb, with or without its #, for color; yes or no, on or off, for on; and a
-/// number for the others, with its unit if typed, as in 50%, 2700K or 120°.
+/// number for the others, with its unit if typed, as in 50%, 2700K or 120°, or a name, for a
+/// reading whose values are names.
 fn settingOf(reading: []const u8, value: []const u8) Setting {
   if (eq(reading, "color")) {
     const digits = if (std.mem.startsWith(u8, value, "#")) value[1..] else value;
@@ -917,7 +924,8 @@ fn settingOf(reading: []const u8, value: []const u8) Setting {
       digits = digits[0..digits.len - unit.len];
     }
   }
-  const n = std.fmt.parseFloat(f64, digits) catch return .bad_number;
+  const n = std.fmt.parseFloat(f64, digits) catch
+    return if (isName(value)) .{ .name = value } else .bad_number;
   if (!std.math.isFinite(n)) return .bad_number;
   return .{ .number = n };
 }
@@ -1051,6 +1059,7 @@ fn setParams(j: *Stringify, call: *const Call) Stringify.Error!void {
     .boolean => |b| try j.write(b),
     .number => |n| try writeNumber(j, n),
     .color => |rgb| try j.print("\"#{x:0>6}\"", .{ rgb }),
+    .name => |name| try j.write(name),
     else => unreachable,
   }
   if (call.option("--transition")) |t| {
@@ -1402,8 +1411,13 @@ test "mistakes say what is wrong, and how to use the command" {
     \\
   );
   try expectParsed(
-    &.{ "set", "lamp", "level", "warm" },
-    "skep set: <value>: \"warm\" is not a number\n",
+    &.{ "set", "lamp", "level", "1.2.3" },
+    "skep set: <value>: \"1.2.3\" is not a number\n",
+  );
+  // A name, which skepd takes for a reading whose values are names, and refuses for others.
+  try expectParsed(
+    &.{ "set", "valve", "mode", "heat" },
+    "{\"id\":1,\"method\":\"set\",\"params\":{\"device\":\"valve\",\"reading\":\"mode\",\"value\":\"heat\"}}",
   );
   try expectParsed(
     &.{ "set", "lamp", "on", "maybe" },
