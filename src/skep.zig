@@ -1303,6 +1303,132 @@ fn bulbAnswered(ctx: *Context) ![]const u8 {
   return sent.bytes();
 }
 
+const thermostat_ieee = 0x6083dafffe239bc2;
+
+/// The thermostat's attributes, in a constant: a list made in `simThermostat` would not outlive its
+/// call.
+const thermostat_attributes = [_]sim.Attribute{
+  .{ .cluster = 0x0201, .id = 0x0000, .value = .signed(zcl.Type.int16, 2360) },
+  .{ .cluster = 0x0201, .id = 0x0012, .value = .signed(zcl.Type.int16, 1900) },
+  .{ .cluster = 0x0201, .id = 0x0015, .value = .signed(zcl.Type.int16, 400) },
+  .{ .cluster = 0x0201, .id = 0x0016, .value = .signed(zcl.Type.int16, 3500) },
+  .{ .cluster = 0x0201, .id = 0x001c, .value = .unsigned(zcl.Type.enum8, 4) },
+  .{ .cluster = 0x0201, .id = 0x0029, .value = .unsigned(zcl.Type.bitmap16, 0) },
+  .{ .cluster = 0x0001, .id = 0x0021, .value = .unsigned(zcl.Type.uint8, 198) },
+};
+
+/// A thermostat that no entry knows, with a battery, which refuses to report what it lacks.
+fn simThermostat() sim.Device {
+  return .{
+    .ieee = thermostat_ieee,
+    .nwk = 0x647f,
+    .manufacturer = "Test",
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0001, 0x0201 },
+    .output_clusters = &.{},
+    .reports_its_own_only = true,
+    .attributes = &thermostat_attributes,
+  };
+}
+
+/// Sets a reading of the thermostat, and returns the ZCL frame it got, once it answered.
+fn setThermostat(ctx: *Context, reading: [*:0]const u8, value: f64) ![]const u8 {
+  var request: u32 = 0;
+  const setting: Setting = .{
+    .device = thermostat_ieee,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  const r = skep_set_reading(ctx, &setting, reading, value, std.math.maxInt(u64), &request);
+  if (r != 0) return error.TestUnexpectedResult;
+  return bulbAnswered(ctx);
+}
+
+test "a thermostat no entry knows is set up and read as the ZCL says, and set by writes" {
+  var devices = [_]sim.Device{ simThermostat() };
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  // The thermostat and the battery bound and reported; PIHeatingDemand, which it lacks, refused
+  // without failing its setup.
+  try testing.expectEqual(2, devices[0].binds);
+  try testing.expectEqual(5, devices[0].configurations);
+
+  // Its readings, what matters most first, the setpoint within its own limits.
+  var sources: [16]ReadingSource = undefined;
+  var count: usize = 0;
+  try testing.expectEqual(
+    0,
+    skep_device_get_readings(ctx, thermostat_ieee, &sources, sources.len, &count),
+  );
+  try testing.expectEqualStrings("temperature", std.mem.span(sources[0].name));
+  try testing.expectEqualStrings("heating_setpoint", std.mem.span(sources[1].name));
+  try testing.expectEqual(1, sources[1].settable);
+  try testing.expectEqual(4, sources[1].min);
+  try testing.expectEqual(35, sources[1].max);
+  try testing.expectEqualStrings("mode", std.mem.span(sources[2].name));
+  try testing.expectEqualStrings("heating", std.mem.span(sources[3].name));
+  try testing.expectEqual(0, sources[3].settable);
+
+  // The names of the mode's values; a reading whose values are numbers has none.
+  var values: [16]ReadingValue = undefined;
+  try testing.expectEqual(
+    0,
+    skep_device_get_reading_values(ctx, thermostat_ieee, 1, "mode", &values, values.len, &count),
+  );
+  try testing.expectEqual(9, count);
+  try testing.expectEqualStrings("heat", std.mem.span(values[3].name));
+  try testing.expectEqual(4, values[3].value);
+  try testing.expectEqual(
+    0,
+    skep_device_get_reading_values(
+      ctx,
+      thermostat_ieee,
+      1,
+      "heating_setpoint",
+      &values,
+      values.len,
+      &count,
+    ),
+  );
+  try testing.expectEqual(0, count);
+  try testing.expectEqual(
+    err(.NOENT),
+    skep_device_get_reading_values(ctx, thermostat_ieee, 1, "level", &values, values.len, &count),
+  );
+  try testing.expectEqual(
+    err(.NOENT),
+    skep_device_get_reading_values(ctx, thermostat_ieee, 2, "mode", &values, values.len, &count),
+  );
+
+  // The setpoint and the mode, written: Write Attributes, 21.50 °C as 2150.
+  const written = try setThermostat(ctx, "heating_setpoint", 21.5);
+  try testing.expectEqual(zcl.Command.write_attributes, written[2]);
+  try testing.expectEqualSlices(u8, &.{ 0x12, 0x00, zcl.Type.int16, 0x66, 0x08 }, written[3..]);
+  const mode = try setThermostat(ctx, "mode", 1);
+  try testing.expectEqualSlices(u8, &.{ 0x1c, 0x00, zcl.Type.enum8, 0x01 }, mode[3..]);
+  const never = std.math.maxInt(u64);
+  var request: u32 = 0;
+  const setting: Setting = .{
+    .device = thermostat_ieee,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  try testing.expectEqual(
+    err(.RANGE),
+    skep_set_reading(ctx, &setting, "heating_setpoint", 40, never, &request),
+  );
+  try testing.expectEqual(err(.RANGE), skep_set_reading(ctx, &setting, "mode", 2, never, &request));
+  try testing.expectEqual(
+    err(.OPNOTSUPP),
+    skep_set_reading(ctx, &setting, "heating", 1, never, &request),
+  );
+}
+
 test "a bulb's readings and colour are set by its clusters' commands" {
   var devices = [_]sim.Device{ simBulb() };
   const ctx = try simContext(&testing.allocator, &devices);
@@ -1811,7 +1937,13 @@ test "per device, the network key is sent to each device, then switched to" {
 }
 
 test "libskep keeps so many endpoints of a device" {
-  var devices = [_]sim.Device{.{ .ieee = sensor_ieee, .nwk = 0x1bce, .endpoints = 40 }};
+  // Without a battery, which the ZCL would set up on each endpoint.
+  var devices = [_]sim.Device{.{
+    .ieee = sensor_ieee,
+    .nwk = 0x1bce,
+    .endpoints = 40,
+    .input_clusters = &.{ 0x0000, 0x0402 },
+  }};
   const ctx = try simContext(&testing.allocator, &devices);
   defer skep_free(ctx);
   try testing.expectEqual(0, skep_set_option(ctx, "log-level", "warning"));

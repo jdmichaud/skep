@@ -34,7 +34,8 @@ skepd talks to a dongle on a serial port, as `/dev/ttyUSB0`.
 | ThirdReality Smart Color Bulb ZL4, E27 | `3RCB02070Z` | Yes, with a device entry: on, level, colour temperature within its own range, hue, saturation and colour, set and reported | Yes, two bulbs: joining, interview, setup, commands, reports, key rotation |
 | ThirdReality Smart Plug E2, Type F | `3RSPE01044BZ` | Yes, with a device entry: on, power, energy, voltage, current, power factor and frequency, at the plug's scales | Yes: joining, interview, setup, commands, reports, key rotation |
 | Aqara LED Bulb T2, E27 | `lumi.light.agl001`, `lumi.light.agl003` | In part: on, level, colour temperature and colour through the standard clusters; no device entry, so nothing set up to report; none of Aqara's own features (cluster 0xFCC0: effects, dimming range, power-on behaviour) | No |
-| Other Zigbee 3.0 devices | | In part: interviewed, and their standard readings read and set (temperature, humidity, pressure, battery, on, level, colour, power, energy, voltage, current, power factor, frequency); nothing set up to report, unless they report by themselves; no vendor protocols, such as Tuya's datapoints | No |
+| Thermostats and radiator valves (the Thermostat cluster) | | Yes, without a device entry: set up to report temperature, setpoint, mode, whether they heat and their battery; setpoint, mode and temperature calibration set | No |
+| Other Zigbee 3.0 devices | | In part: interviewed, and their standard readings read and set (temperature, humidity, pressure, battery, on, level, colour, power, energy, voltage, current, power factor, frequency); set up to report their battery, but their other readings only if they report by themselves; no vendor protocols, such as Tuya's datapoints | No |
 
 A device is added to this list when skep gets an entry for it, or when
 it is tried.

@@ -365,8 +365,12 @@ The readings, and their units: "on" (1 or 0, no unit), "level" (%),
 "color_y" (the colour's CIE 1931 chromaticity, no unit), "temperature" (°C),
 "humidity" (%), "pressure" (hPa), "battery" (%), "battery_voltage" (V),
 "power" (W), "energy" (kWh), "voltage" (V), "current" (A), "power_factor"
-(no unit) and "frequency" (Hz). Newer versions of skepd name more. A value the ZCL
-reserves for "invalid", such as 0x8000 for a temperature, has no reading.
+(no unit) and "frequency" (Hz); a thermostat's "temperature" (°C),
+"heating_setpoint" (°C), "mode" (0 off, 1 auto, 3 cool, 4 heat, 5
+emergency heating, 6 precooling, 7 fan only, 8 dry, 9 sleep), "heating" (1
+or 0), "heating_demand" (%) and "temperature_calibration" (°C). Newer
+versions of skepd name more. A value the ZCL reserves for "invalid", such as
+0x8000 for a temperature, has no reading.
 
 A device's "readings" are those it can be read for, what matters most
 first, once its interview found its clusters. Each has the "endpoint",

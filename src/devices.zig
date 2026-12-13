@@ -39,6 +39,46 @@ pub const Step = union(enum) {
   report: struct { endpoint: u8, cluster: u16, reporting: zcl.Reporting },
 };
 
+/// How the ZCL sets a cluster up, for any device with it: the cluster bound, then these
+/// reports. A device that lacks one of the attributes refuses its reporting, which does not fail
+/// its setup.
+pub const ClusterSetup = struct {
+  cluster: u16,
+  reports: []const zcl.Reporting,
+};
+
+/// The ZCL's setups, as zigbee-herdsman-converters' reporting defaults (src/lib/reporting.ts) and
+/// the sensor's battery below.
+pub const standard_setups = [_]ClusterSetup{
+  .{
+    .cluster = Cluster.thermostat,
+    .reports = &.{
+      // LocalTemperature and OccupiedHeatingSetpoint, in hundredths of a degree: on a change of
+      // 0.1 °C.
+      reporting(Attribute.thermostat.local_temperature, zcl.Type.int16, 0, hour, 10),
+      reporting(Attribute.thermostat.occupied_heating_setpoint, zcl.Type.int16, 0, hour, 10),
+      // SystemMode and ThermostatRunningState, whenever they change; PIHeatingDemand, on a
+      // change of 10 %.
+      reporting(Attribute.thermostat.system_mode, zcl.Type.enum8, 10, hour, 0),
+      reporting(Attribute.thermostat.running_state, zcl.Type.bitmap16, 0, hour, 0),
+      reporting(Attribute.thermostat.pi_heating_demand, zcl.Type.uint8, 0, hour, 10),
+    },
+  },
+  .{
+    .cluster = Cluster.power_configuration,
+    .reports = &.{
+      // BatteryPercentageRemaining, in halves of a percent: on a change of 5 %.
+      reporting(
+        Attribute.power_configuration.battery_percentage_remaining,
+        zcl.Type.uint8,
+        hour,
+        max_interval,
+        10,
+      ),
+    },
+  },
+};
+
 pub const Entry = struct {
   /// The model identifier the device gives in its Basic cluster.
   model: []const u8,
@@ -59,14 +99,20 @@ fn report(endpoint: u8, cluster: u16, attribute: u16, t: u8, min: u16, max: u16,
     .report = .{
       .endpoint = endpoint,
       .cluster = cluster,
-      .reporting = .{
-        .attribute = attribute,
-        .type = t,
-        .min_interval = min,
-        .max_interval = max,
-        .change = .unsigned(t, change),
-      },
+      .reporting = reporting(attribute, t, min, max, change),
     },
+  };
+}
+
+/// How an attribute of type `t` is reported: at most every `min` seconds, at least every `max`,
+/// on a change of `change`, in its unit.
+fn reporting(attribute: u16, t: u8, min: u16, max: u16, change: u64) zcl.Reporting {
+  return .{
+    .attribute = attribute,
+    .type = t,
+    .min_interval = min,
+    .max_interval = max,
+    .change = .unsigned(t, change),
   };
 }
 

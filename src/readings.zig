@@ -246,6 +246,78 @@ pub const standard = [_]Definition{
     .unit = "",
     .divisor = 65536,
   },
+  // Thermostat: LocalTemperature, in hundredths of a degree.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.local_temperature,
+    .name = "temperature",
+    .unit = "°C",
+    .divisor = 100,
+  },
+  // OccupiedHeatingSetpoint, in hundredths of a degree: written, within the thermostat's
+  // MinHeatSetpointLimit and MaxHeatSetpointLimit, of the -273.15 to 327.67 °C the ZCL allows.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.occupied_heating_setpoint,
+    .name = "heating_setpoint",
+    .unit = "°C",
+    .divisor = 100,
+    .set = .{
+      .write = .{
+        .type = zcl.Type.int16,
+        .min = -27315,
+        .max = 32767,
+        .bounds = .{
+          zcl.AttributeId.thermostat.min_heat_setpoint_limit,
+          zcl.AttributeId.thermostat.max_heat_setpoint_limit,
+        },
+      },
+    },
+  },
+  // SystemMode, written.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.system_mode,
+    .name = "mode",
+    .unit = "",
+    .values = &.{
+      .{ .value = 0x00, .name = "off" },
+      // Following the thermostat's weekly schedule.
+      .{ .value = 0x01, .name = "auto" },
+      .{ .value = 0x03, .name = "cool" },
+      .{ .value = 0x04, .name = "heat" },
+      .{ .value = 0x05, .name = "emergency_heat" },
+      .{ .value = 0x06, .name = "precooling" },
+      .{ .value = 0x07, .name = "fan_only" },
+      .{ .value = 0x08, .name = "dry" },
+      .{ .value = 0x09, .name = "sleep" },
+    },
+    .set = .{ .write = .{ .type = zcl.Type.enum8 } },
+  },
+  // ThermostatRunningState: Heat State On, or Heat 2nd Stage State On.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.running_state,
+    .name = "heating",
+    .unit = "",
+    .mask = 0x0009,
+  },
+  // PIHeatingDemand: how far open a valve is, or how hard a heater heats.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.pi_heating_demand,
+    .name = "heating_demand",
+    .unit = "%",
+  },
+  // LocalTemperatureCalibration, in tenths of a degree: written, ±2.5 °C as the ZCL says.
+  .{
+    .cluster = zcl.Cluster.thermostat,
+    .attribute = zcl.AttributeId.thermostat.local_temperature_calibration,
+    .name = "temperature_calibration",
+    .unit = "°C",
+    .divisor = 10,
+    .set = .{ .write = .{ .type = zcl.Type.int8, .min = -25, .max = 25 } },
+  },
   // Temperature Measurement: hundredths of a degree.
   .{
     .cluster = zcl.Cluster.temperature,

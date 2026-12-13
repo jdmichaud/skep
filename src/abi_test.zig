@@ -136,6 +136,8 @@ test "skep/zcl.h's clusters are libskep's" {
     .{ "identify", "IDENTIFY" },
     .{ "on_off", "ON_OFF" },
     .{ "level_control", "LEVEL" },
+    .{ "time", "TIME" },
+    .{ "thermostat", "THERMOSTAT" },
     .{ "color_control", "COLOR" },
     .{ "temperature", "TEMPERATURE" },
     .{ "humidity", "HUMIDITY" },

@@ -527,14 +527,14 @@ rest of libskep asks: a reading is defined by the model, else the vendor,
 else the ZCL; a cluster of an endpoint is set up by the model's steps for
 it, else the vendor's, else the ZCL's. So a model overrides a cluster's
 setup without repeating the rest, and a device no entry knows is set up
-from its clusters. Not done yet.
+from its clusters. The vendor's layer: not done yet.
 
 - The ZCL's setups are taken whatever the device answers: a device that
   lacks an attribute, such as a mains-powered one asked for its battery,
   refuses its reporting, which does not fail its setup, unlike a step of
   its model. They are those of the Thermostat cluster and the battery,
   for now: the other clusters' readings come with the models known to
-  report them. Not done yet.
+  report them.
 - A device set up before its profile changed keeps its setup until
   `skep_setup_device()` takes it again, as before.
 
@@ -569,8 +569,8 @@ from its clusters. Not done yet.
   `heating_demand` (PIHeatingDemand, %), `temperature_calibration`
   (LocalTemperatureCalibration, °C, settable, ±2.5 °C as the ZCL says).
   Its setup binds the cluster and reports the temperature, the setpoint,
-  the mode and the running state, as zigbee-herdsman-converters does.
-  Not done yet.
+  the mode, the running state and the heating demand, as
+  zigbee-herdsman-converters' reporting defaults have it.
 - The weekly schedule, the setpoints a thermostat follows in `auto`
   mode: the Thermostat cluster's Set Weekly Schedule and Get Weekly
   Schedule commands, for any device that has it.

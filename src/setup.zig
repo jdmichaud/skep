@@ -107,9 +107,8 @@ fn queue(ctx: *Context, d: *State.Device) error{ OutOfMemory }!void {
       break :blk .{ built, false };
     },
     .setup => blk: {
-      const steps = stepsOf(ctx, d);
-      if (step >= steps.len) return moveTo(ctx, d, .{ .stage = .ready });
-      switch (steps[step]) {
+      const planned = stepAt(ctx, d, step) orelse return moveTo(ctx, d, .{ .stage = .ready });
+      switch (planned.step) {
         .bind => |b| {
           var out: [22]u8 = undefined;
           const request = zdo.bindRequest(
@@ -201,12 +200,24 @@ fn basicEndpoint(d: *const State.Device) u8 {
   return if (d.endpoints.len > 0) d.endpoints[0].id else 1;
 }
 
-/// The steps of a device's setup: its profile's, unless the application sets devices up itself.
-fn stepsOf(ctx: *const Context, d: *const State.Device) []const devices.Step {
+/// The `index`th step of a device's setup: its profile's, unless the application sets devices up
+/// itself.
+fn stepAt(ctx: *const Context, d: *const State.Device, index: usize) ?Profile.Planned {
   return switch (ctx.options.setup) {
-    .full => Profile.of(d).steps(),
-    .interview => &.{},
+    .full => Profile.of(d).step(d, index),
+    .interview => null,
   };
+}
+
+/// Refused a step of its setup: on to the next if it may refuse it, failed otherwise.
+fn refused(ctx: *Context, d: *State.Device, error_code: c_int, status: u8) void {
+  const step = d.progress.step;
+  if (d.progress.stage == .setup) {
+    if (stepAt(ctx, d, step)) |planned| {
+      if (planned.optional) return moveTo(ctx, d, .{ .stage = .setup, .step = step + 1 });
+    }
+  }
+  fail(ctx, d, error_code, status);
 }
 
 /// An exchange of the setup ended. Takes in the answer, then queues the next step.
@@ -223,7 +234,7 @@ pub fn ended(ctx: *Context, e: *const exchange.Exchange, outcome: exchange.Outco
 
 fn zdoAnswer(ctx: *Context, d: *State.Device, payload: []const u8) void {
   const response = zdo.parseResponse(payload) catch return fail(ctx, d, Context.err(.PROTO), 0);
-  if (response.status != zdo.Status.success) return fail(ctx, d, 0, response.status);
+  if (response.status != zdo.Status.success) return refused(ctx, d, 0, response.status);
   const step = d.progress.step;
   switch (d.progress.stage) {
     .node => {
@@ -335,18 +346,18 @@ fn zclAnswer(ctx: *Context, d: *State.Device, frame: zcl.Frame) void {
       moveTo(ctx, d, .{ .stage = .bounds, .step = step + 1 });
     },
     .setup => {
-      const steps = stepsOf(ctx, d);
       const step = d.progress.step;
-      if (step >= steps.len or steps[step] != .report) return;
+      const planned = stepAt(ctx, d, step) orelse return;
+      if (planned.step != .report) return;
       const status = if (command == zcl.Command.configure_reporting_response)
-        zcl.statusOf(frame.payload, command, steps[step].report.reporting.attribute) catch
+        zcl.statusOf(frame.payload, command, planned.step.report.reporting.attribute) catch
           return fail(ctx, d, Context.err(.PROTO), 0)
       else if (command == zcl.Command.default_response)
         (zcl.parseDefaultResponse(frame.payload) catch
           return fail(ctx, d, Context.err(.PROTO), 0)).status
       else
         return;
-      if (status != zcl.Status.success) return fail(ctx, d, 0, status);
+      if (status != zcl.Status.success) return refused(ctx, d, 0, status);
       moveTo(ctx, d, .{ .stage = .setup, .step = step + 1 });
     },
     else => {},
@@ -356,7 +367,7 @@ fn zclAnswer(ctx: *Context, d: *State.Device, frame: zcl.Frame) void {
 /// Moves a device on, which is worth saving, and reports it ready when it is.
 fn moveTo(ctx: *Context, d: *State.Device, progress: State.Progress) void {
   var p = progress;
-  if (p.stage == .setup and p.step >= stepsOf(ctx, d).len) {
+  if (p.stage == .setup and stepAt(ctx, d, p.step) == null) {
     p = .{ .stage = .ready };
   }
   d.progress = p;

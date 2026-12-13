@@ -32,6 +32,8 @@ enum skep_cluster {
   SKEP_CLUSTER_IDENTIFY = 0x0003,
   SKEP_CLUSTER_ON_OFF = 0x0006,
   SKEP_CLUSTER_LEVEL = 0x0008, /* Level Control */
+  SKEP_CLUSTER_TIME = 0x000a,
+  SKEP_CLUSTER_THERMOSTAT = 0x0201,
   SKEP_CLUSTER_COLOR = 0x0300, /* Color Control */
   SKEP_CLUSTER_TEMPERATURE = 0x0402, /* Temperature Measurement */
   SKEP_CLUSTER_HUMIDITY = 0x0405, /* Relative Humidity Measurement */
@@ -226,6 +228,55 @@ enum skep_humidity_attribute {
   SKEP_ATTR_HUMIDITY_MIN_MEASURED_VALUE = 0x0001, /* uint16, 0.01 % */
   SKEP_ATTR_HUMIDITY_MAX_MEASURED_VALUE = 0x0002, /* uint16, 0.01 % */
   SKEP_ATTR_HUMIDITY_TOLERANCE = 0x0003, /* uint16, 0.01 % */
+};
+
+/* Time ------------------------------------------------------------------- */
+
+/* The coordinator's, which libskep answers devices' reads of once the
+ * application gives it the time (skep_set_time()). */
+enum skep_time_attribute {
+  SKEP_ATTR_TIME_TIME = 0x0000, /* UTC time: seconds since 2000-01-01 UTC */
+  /* bitmap8: bit 0 master, 1 synchronized, 2 master for the time zone and
+   * daylight saving */
+  SKEP_ATTR_TIME_TIME_STATUS = 0x0001,
+  SKEP_ATTR_TIME_TIME_ZONE = 0x0002, /* int32, seconds ahead of UTC */
+  SKEP_ATTR_TIME_DST_SHIFT = 0x0005, /* int32, seconds added in summer */
+  SKEP_ATTR_TIME_STANDARD_TIME = 0x0006, /* uint32, time + time zone */
+  SKEP_ATTR_TIME_LOCAL_TIME = 0x0007, /* uint32, standard time + shift */
+};
+
+/* Thermostat ------------------------------------------------------------- */
+
+enum skep_thermostat_attribute {
+  SKEP_ATTR_THERMOSTAT_LOCAL_TEMPERATURE = 0x0000, /* int16, 0.01 °C */
+  SKEP_ATTR_THERMOSTAT_PI_HEATING_DEMAND = 0x0008, /* uint8, % */
+  /* int8, 0.1 °C, added to what the thermostat measures */
+  SKEP_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION = 0x0010,
+  SKEP_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT = 0x0012, /* int16, 0.01 °C */
+  SKEP_ATTR_THERMOSTAT_MIN_HEAT_SETPOINT_LIMIT = 0x0015, /* int16, 0.01 °C */
+  SKEP_ATTR_THERMOSTAT_MAX_HEAT_SETPOINT_LIMIT = 0x0016, /* int16, 0.01 °C */
+  /* enum8: 0 off, 1 auto (its weekly schedule), 3 cool, 4 heat,
+   * 5 emergency heating, 6 precooling, 7 fan only, 8 dry, 9 sleep */
+  SKEP_ATTR_THERMOSTAT_SYSTEM_MODE = 0x001c,
+  /* bitmap16: bit 0 heating, 1 cooling, 2 fan, 3 heating (second stage),
+   * ... */
+  SKEP_ATTR_THERMOSTAT_RUNNING_STATE = 0x0029,
+};
+
+enum skep_thermostat_command {
+  /* uint8 transitions, bitmap8 days (bit 0 Sunday ... bit 6 Saturday),
+   * bitmap8 mode (bit 0 heat, 1 cool), then per transition uint16 minutes
+   * since midnight, int16 heat setpoint (0.01 °C) if heat, int16 cool
+   * setpoint if cool: skep_set_schedule() sends it */
+  SKEP_CMD_THERMOSTAT_SET_WEEKLY_SCHEDULE = 0x01,
+  /* bitmap8 days, bitmap8 mode: skep_get_schedule() sends it */
+  SKEP_CMD_THERMOSTAT_GET_WEEKLY_SCHEDULE = 0x02,
+};
+
+/* From the thermostat. */
+enum skep_thermostat_response {
+  /* As Set Weekly Schedule's arguments, a day at a time */
+  SKEP_CMD_THERMOSTAT_GET_WEEKLY_SCHEDULE_RESPONSE = 0x00,
 };
 
 /* Metering --------------------------------------------------------------- */

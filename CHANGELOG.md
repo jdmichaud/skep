@@ -9,6 +9,11 @@ publishes the section of each released version as its release notes.
 
 ### Added
 
+- Thermostats, such as radiator valves: any device with the Thermostat
+  cluster is set up to report its temperature, setpoint, mode and
+  whether it heats, which are readings, and its setpoint, mode and
+  temperature calibration can be set with `skep set`. Devices with a
+  battery are set up to report it, unless their entry says otherwise.
 - libskep: readings whose values are names, such as a thermostat's mode,
   listed by `skep_device_get_reading_values()`; readings made of some
   bits of their attribute; and readings set by writing their attribute,

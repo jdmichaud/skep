@@ -327,7 +327,9 @@ pub const Cluster = struct {
   pub const identify: u16 = 0x0003;
   pub const on_off: u16 = 0x0006;
   pub const level_control: u16 = 0x0008;
+  pub const time: u16 = 0x000a;
   pub const ota_upgrade: u16 = 0x0019;
+  pub const thermostat: u16 = 0x0201;
   pub const color_control: u16 = 0x0300;
   pub const temperature: u16 = 0x0402;
   pub const pressure: u16 = 0x0403;
@@ -374,10 +376,34 @@ pub const AttributeId = struct {
     pub const active_power: u16 = 0x050b;
     pub const power_factor: u16 = 0x0510;
   };
+  pub const time = struct {
+    pub const time: u16 = 0x0000;
+    pub const time_status: u16 = 0x0001;
+    pub const time_zone: u16 = 0x0002;
+    pub const dst_shift: u16 = 0x0005;
+    pub const standard_time: u16 = 0x0006;
+    pub const local_time: u16 = 0x0007;
+  };
+  pub const thermostat = struct {
+    pub const local_temperature: u16 = 0x0000;
+    pub const pi_heating_demand: u16 = 0x0008;
+    pub const local_temperature_calibration: u16 = 0x0010;
+    pub const occupied_heating_setpoint: u16 = 0x0012;
+    pub const min_heat_setpoint_limit: u16 = 0x0015;
+    pub const max_heat_setpoint_limit: u16 = 0x0016;
+    pub const system_mode: u16 = 0x001c;
+    pub const running_state: u16 = 0x0029;
+  };
 };
 
 /// The cluster-specific commands libskep sends or answers, by cluster.
 pub const ClusterCommand = struct {
+  pub const thermostat = struct {
+    pub const set_weekly_schedule: u8 = 0x01;
+    pub const get_weekly_schedule: u8 = 0x02;
+    /// From the server.
+    pub const get_weekly_schedule_response: u8 = 0x00;
+  };
   pub const on_off = struct {
     pub const off: u8 = 0x00;
     pub const on: u8 = 0x01;

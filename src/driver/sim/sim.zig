@@ -30,6 +30,9 @@ pub const Device = struct {
   color_temperature_range: ?[2]u16 = null,
   /// The values of its endpoint's attributes, which it answers reads with.
   attributes: []const Attribute = &.{},
+  /// Refuses to report the attributes it has no value of, as devices refuse those they lack;
+  /// otherwise it takes any reporting.
+  reports_its_own_only: bool = false,
   /// What it accepted.
   binds: u8 = 0,
   configurations: u8 = 0,
@@ -293,8 +296,18 @@ pub const Driver = struct {
           zcl.Command.configure_reporting => {
             response.command = zcl.Command.configure_reporting_response;
             response.write(&w) catch unreachable;
-            w.writeByte(zcl.Status.success) catch unreachable;
-            dev.configurations += 1;
+            // The first record: its direction, then its attribute.
+            const id = if (request.payload.len >= 3)
+              std.mem.readInt(u16, request.payload[1..3], .little)
+            else
+              0;
+            if (dev.reports_its_own_only and valueOf(dev, message.cluster, id) == null) {
+              w.writeAll(&.{ zcl.Status.unsupported_attribute, 0x00 }) catch unreachable;
+              w.writeInt(u16, id, .little) catch unreachable;
+            } else {
+              w.writeByte(zcl.Status.success) catch unreachable;
+              dev.configurations += 1;
+            }
           },
           zcl.Command.write_attributes => {
             response.command = zcl.Command.write_attributes_response;

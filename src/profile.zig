@@ -94,9 +94,54 @@ fn definedIn(t: []const []const readings.Definition, listed: *const readings.Def
   return false;
 }
 
-/// The steps that set the device up.
-pub fn steps(p: Profile) []const devices.Step {
-  return p.model.steps;
+/// A step of the device's setup, and whether the device may refuse it: the ZCL's steps are taken
+/// whatever attributes the device has, a model's are known to suit it.
+pub const Planned = struct {
+  step: devices.Step,
+  optional: bool,
+};
+
+/// The `index`th step of the device's setup, or null after the last: the model's steps, then the
+/// ZCL's setup of each cluster of each endpoint that the model sets none up of.
+pub fn step(p: Profile, d: *const State.Device, index: usize) ?Planned {
+  if (index < p.model.steps.len) return .{ .step = p.model.steps[index], .optional = false };
+  var n = p.model.steps.len;
+  for (d.endpoints) |e| {
+    for (&devices.standard_setups) |*setup| {
+      if (!e.hasInput(setup.cluster) or p.modelSetsUp(e.id, setup.cluster)) continue;
+      const count = 1 + setup.reports.len;
+      if (index < n + count) {
+        const i = index - n;
+        return .{
+          .optional = true,
+          .step = if (i == 0)
+            .{ .bind = .{ .endpoint = e.id, .cluster = setup.cluster } }
+          else
+            .{
+              .report = .{
+                .endpoint = e.id,
+                .cluster = setup.cluster,
+                .reporting = setup.reports[i - 1],
+              },
+            },
+        };
+      }
+      n += count;
+    }
+  }
+  return null;
+}
+
+/// Whether the model's steps set up a cluster of an endpoint.
+fn modelSetsUp(p: Profile, endpoint: u8, cluster: u16) bool {
+  for (p.model.steps) |s| {
+    const e, const c = switch (s) {
+      .bind => |b| .{ b.endpoint, b.cluster },
+      .report => |r| .{ r.endpoint, r.cluster },
+    };
+    if (e == endpoint and c == cluster) return true;
+  }
+  return false;
 }
 
 const testing = std.testing;
@@ -134,7 +179,7 @@ test "a model's readings come before the ZCL's, and after them in its order" {
   try testing.expectEqualStrings("power", names.items[names.items.len - 1]);
   it = p.definitions();
   while (it.next()) |d| {
-    if (std.mem.eql(u8, d.name, "temperature")) {
+    if (d.cluster == 0x0402 and d.attribute == 0x0000) {
       try testing.expectEqual(10, d.divisor);
     }
   }
@@ -144,4 +189,43 @@ test "a model's readings come before the ZCL's, and after them in its order" {
   try testing.expectEqual(10, p.definitionNamed(&endpoint, "temperature").?.divisor);
   try testing.expectEqualStrings("W", p.definitionNamed(&endpoint, "power").?.unit);
   try testing.expectEqual(null, p.definitionNamed(&endpoint, "humidity"));
+}
+
+test "the ZCL sets up the clusters a model does not, and a model its own" {
+  var thermostat = [_]u16{
+    zcl.Cluster.basic,
+    zcl.Cluster.power_configuration,
+    zcl.Cluster.thermostat,
+  };
+  var endpoints = [_]State.Endpoint{.{ .id = 1, .input_clusters = &thermostat }};
+  const d: State.Device = .{ .ieee = 1, .nwk = 0x1234, .endpoints = &endpoints };
+  // No entry: the thermostat's setup, then the battery's, all of which the device may refuse.
+  const unknown_model: Profile = .{ .model = &unknown };
+  var bound: [2]u16 = undefined;
+  var n: usize = 0;
+  var reports: usize = 0;
+  while (unknown_model.step(&d, n)) |planned| : (n += 1) {
+    try testing.expect(planned.optional);
+    switch (planned.step) {
+      .bind => |b| {
+        bound[n - reports] = b.cluster;
+        try testing.expectEqual(1, b.endpoint);
+      },
+      .report => reports += 1,
+    }
+  }
+  try testing.expectEqual([2]u16{ zcl.Cluster.thermostat, zcl.Cluster.power_configuration }, bound);
+  try testing.expectEqual(6, reports);
+
+  // A model that sets up its battery itself: its steps, which it may not refuse, then the ZCL's
+  // thermostat only.
+  const own: devices.Entry = .{
+    .model = "test",
+    .steps = &.{.{ .bind = .{ .endpoint = 1, .cluster = zcl.Cluster.power_configuration } }},
+  };
+  const known: Profile = .{ .model = &own };
+  try testing.expect(!known.step(&d, 0).?.optional);
+  try testing.expectEqual(zcl.Cluster.thermostat, known.step(&d, 1).?.step.bind.cluster);
+  try testing.expect(known.step(&d, 7) == null);
+  try testing.expect(known.step(&d, 6) != null);
 }
