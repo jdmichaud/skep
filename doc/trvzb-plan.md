@@ -64,8 +64,8 @@ are done with the owner's word.
 
 ## 5. What skep lacks
 
-- [ ] Sonoff's cluster 0xFC57: find what it carries (herdsman, the
-      valve's attributes) and whether anything of it is worth a reading.
+- [x] (2026-12-13) Cluster 0xFC57: Amazon's, for its hubs; nothing of it
+      is worth a reading (`hardware.md`).
 - [ ] Firmware updates (OTA Upgrade cluster, server side): libskep
       answers "no image" to every device. A design of its own in
       `design.md` first; the valve runs 1.4.4 and 1.4.9 exists. Not

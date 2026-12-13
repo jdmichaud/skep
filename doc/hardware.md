@@ -326,6 +326,13 @@ What is inside it, from its firmware, is in `trvzb.md`.
   to fill them. A day changed (three transitions, one at 12:30 and
   17.5 °C) and set back did the same. A set of the away days (bit 7) is
   acknowledged with success, and not sent back: likely ignored.
+- Its cluster 0xFC57 is not Sonoff's but Amazon's Works With All Hubs
+  (zigbee-herdsman's `manuSpecificAmazonWWAH`), settings of the network
+  for Amazon's hubs. It refuses reads of its attributes with
+  NOT_AUTHORIZED (0x7e). Nothing in it is about heating: skep leaves it
+  alone.
+- After a restart of skepd, `skep schedule` gives the seven days at once
+  from the state, without a frame to the valve.
 - Its settings written and read back (2026-12-13), each to another
   value then to its own: child lock, open window detection, frost
   protection (8 °C), valve opening and closing degrees (90 %),
