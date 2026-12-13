@@ -293,6 +293,30 @@ attribute details come from the Zigbee2MQTT device definitions
   from 07:00, 16 °C from 10:00 (twice), 19 °C from 17:00, 16 °C from
   23:00; Saturday and Sunday 16 °C from 00:00, 19 °C from 07:00 (and three
   times from 10:00), 16 °C from 23:00.
+- Set up by skep as the ZCL's thermostats are (2026-12-13): its
+  MinHeatSetpointLimit and MaxHeatSetpointLimit are 4 and 35 °C; it
+  accepted the Thermostat cluster's and the battery's bindings and the
+  reporting of LocalTemperature, OccupiedHeatingSetpoint, SystemMode,
+  ThermostatRunningState and BatteryPercentageRemaining, and refused
+  PIHeatingDemand's, which it lacks (UNSUPPORTED_ATTRIBUTE), as it lacks
+  BatteryVoltage. Sonoff's cluster gave its motor's settings: 175 idle
+  steps, 373 closing steps, 2026 mV opening limit, 3200 mV closing limit,
+  1345 mV running.
+- It reads the time a few seconds after the network comes up: Time and
+  LocalTime, the two attributes zigbee-herdsman-converters answers it
+  with.
+- It refuses Get Weekly Schedule (Default Response UNSUP_CLUSTER_COMMAND,
+  0x81), each day asked, as zigbee-herdsman-converters found when it
+  added the schedule (its pull request 6443, 2023). It sends its
+  schedule by itself instead, a Get Weekly Schedule Response a day,
+  once paired and for the days a Set Weekly Schedule changed: nothing
+  else tells what it is.
+- Its Poll Control cluster: check-in every hour (14400 quarter
+  seconds), long poll every 2 s (8), short poll 0.5 s (2), fast poll
+  for 10 s (40). Frames sent at once, for its parent to hold, reach it
+  within seconds: a read took 1 s, a write 0.2 s. Held until it was
+  heard from, as libskep did at first, they waited for its next report,
+  which comes when its temperature moves: 8 and over 10 minutes.
 - zigbee-herdsman-converters answers its reads of the Time cluster with
   seconds since 1970 (`customTimeResponse("1970_UTC")`), not the ZCL's
   2000, and sets its weekly schedule with up to 6 transitions a day, the
