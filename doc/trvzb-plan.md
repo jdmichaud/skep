@@ -1,0 +1,75 @@
+# SONOFF TRVZB: plan to full support
+
+What remains before the TRVZB counts as fully supported and tested, in
+the order it is worked through. Each step is ticked here when done, with
+the date; what a step finds goes to `hardware.md` (what the valve does)
+or `trvzb.md` (what is inside it). When all are done, `devices.md` says
+"Yes" for the valve and this file is removed.
+
+Rules for the steps on the valve: no step leaves the heating other than
+it found it. A write of a setting's current value comes first; a write
+of another value is followed by a write back, and both are checked by
+reading. Steps that change how the room is heated meanwhile (the mode)
+are done with the owner's word.
+
+## 1. On the valve: writes that change nothing
+
+- [ ] Set the weekly schedule to the one it has (in `hardware.md`):
+      Monday to Friday, then Saturday and Sunday. Expect success, the
+      days sent back by the valve, and `skep schedule` showing them from
+      libskep's state, also after skepd restarts.
+- [ ] Write each of Sonoff's settings to its current value: child lock,
+      open window detection, frost protection, valve opening and closing
+      degrees, temperature accuracy, smart temperature control,
+      temperature sensor, temperature calibration.
+
+## 2. On the valve: writes that are undone
+
+- [ ] Each setting above to another value, read back, then restored:
+      child lock on/off, open window on/off, frost protection 8 then
+      7 °C, opening degree 90 then 100 %, closing degree 90 then 100 %,
+      accuracy -0.8 then -1 °C, calibration 0.5 then 0 °C.
+- [ ] One day of the schedule (the away days if it takes them, else
+      Sunday) to another program, then restored.
+- [ ] The heating setpoint to 19.5 °C then 19 °C.
+
+## 3. On the valve: with the owner's word
+
+- [ ] The modes: `auto`, `off`, back to `heat`; what `on` (On/Off
+      cluster) reads in each.
+- [ ] The clock: in `auto`, a transition set a few minutes ahead changes
+      the setpoint at that time, which shows the valve took skepd's time
+      (and the 1970 epoch). The schedule restored after.
+- [ ] Boost and timer modes: start one, see the setpoint and duration,
+      stop it.
+- [ ] External temperature sensor: switch to external, write a
+      temperature, see the valve use it, switch back to internal.
+
+## 4. Rough edges in skep
+
+- [ ] `skep schedule`: a day of a thermostat that cannot be asked, and
+      that libskep never learnt, says so in words, not "refused, status
+      0x81".
+- [ ] Readings that are yes or no (`heating`, `open_window`,
+      `child_lock`, `smart_temperature_control`) are shown as `on` is.
+- [ ] That a thermostat cannot be asked its schedule is kept across
+      skepd restarts, or known from its device entry, so that the first
+      `schedule` does not ask in vain.
+
+## 5. What skep lacks
+
+- [ ] Sonoff's cluster 0xFC57: find what it carries (herdsman, the
+      valve's attributes) and whether anything of it is worth a reading.
+- [ ] Firmware updates (OTA Upgrade cluster, server side): libskep
+      answers "no image" to every device. A design of its own in
+      `design.md` first; the valve runs 1.4.4 and 1.4.9 exists. Not
+      started without a decision: it is a feature of skep, not of this
+      valve.
+
+## 6. Closing
+
+- [ ] `devices.md`: the TRVZB's Tested column, from what steps 1 to 3
+      showed.
+- [ ] `hardware.md`: what each step found.
+- [ ] The state of the VM's skepd goes back to the host before the
+      host's skepd takes the dongle (the frame counters moved).
