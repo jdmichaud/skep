@@ -9,6 +9,18 @@ const Io = std.Io;
 /// The most transitions a day takes, as the ZCL's commands carry them.
 pub const max_transitions = 10;
 
+/// The days, by their bit in the ZCL's DayOfWeekForSequence, as the state names them.
+pub const day_names = [_][]const u8{
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "away",
+};
+
 /// A change of the heating setpoint, at a time of day.
 pub const Transition = struct {
   /// Since midnight, 0 to 1439.

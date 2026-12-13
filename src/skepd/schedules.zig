@@ -1,12 +1,17 @@
 //! A thermostat's weekly schedule, as skep-protocol gives it: `schedule` asks the days, a request
 //! of libskep's each since a thermostat answers a day at a time, and answers once they all ended;
 //! `set_schedule` sets some days to transitions. Days by name, times as "HH:MM", setpoints in °C.
+//!
+//! Some thermostats, SONOFF's TRVZB among them, cannot be asked: they refuse Get Weekly Schedule,
+//! and send their schedule by themselves once paired and when it is set. For a thermostat that
+//! refused, skepd answers with what libskep learnt of its schedule, and asks it no more.
 
 const std = @import("std");
 const c = @import("skep_h");
 const Protocol = @import("protocol.zig");
 const Server = @import("Server.zig");
 const methods = @import("methods.zig");
+const time = @import("time.zig");
 
 const Error = Protocol.Error;
 /// The Thermostat cluster, whose endpoint a schedule is of.
@@ -26,12 +31,21 @@ pub const day_names = [_][]const u8{
   "away",
 };
 
+/// The ZCL status of a command a device does not have: a thermostat that cannot be asked its
+/// schedule.
+const unsupported_command = 0x81;
+
 /// A day asked, and what became of it.
 pub const Slot = struct {
   day: u3,
   outcome: union(enum) {
     pending,
-    got: struct { transitions: [c.SKEP_MAX_TRANSITIONS]c.struct_skep_transition, count: usize },
+    /// Its transitions, and when libskep learnt them, in milliseconds since 1970, if it knew.
+    got: struct {
+      transitions: [c.SKEP_MAX_TRANSITIONS]c.struct_skep_transition,
+      count: usize,
+      time: ?i64,
+    },
     /// The ZCL status the thermostat refused with.
     status: u8,
     /// The error libskep ended the request with.
@@ -163,6 +177,10 @@ pub fn get(
     group.slots[group.count] = .{ .day = day };
     const slot = &group.slots[group.count];
     group.count += 1;
+    if (p.refusing.contains(setting.device)) {
+      slot.outcome = learnt(p, setting.device, day);
+      continue;
+    }
     var req: u32 = 0;
     const r = c.skep_get_schedule(p.ctx, &setting, @as(u8, 1) << day, deadline, &req);
     if (r != 0) {
@@ -199,10 +217,14 @@ pub fn dayEnded(p: *Protocol, pending: Protocol.Pending, e: *const c.skep_event)
     const status = c.skep_event_get_status(e);
     if (error_code != 0) {
       slot.outcome = .{ .failed = error_code };
+    } else if (status == unsupported_command) {
+      // Out of memory: asked again next time.
+      p.refusing.put(p.gpa, pending.device, {}) catch {};
+      slot.outcome = learnt(p, pending.device, slot.day);
     } else if (status != 0) {
       slot.outcome = .{ .status = status };
     } else {
-      slot.outcome = .{ .got = .{ .transitions = undefined, .count = 0 } };
+      slot.outcome = .{ .got = .{ .transitions = undefined, .count = 0, .time = time.now(p.io) } };
       var days: u8 = 0;
       const got = &slot.outcome.got;
       const r = c.skep_event_get_schedule(
@@ -222,6 +244,26 @@ pub fn dayEnded(p: *Protocol, pending: Protocol.Pending, e: *const c.skep_event)
   if (group.left == 0) {
     finish(p, pending.group);
   }
+}
+
+/// A day of a thermostat's schedule as libskep learnt it, or refused as the thermostat refuses to
+/// be asked if it did not.
+fn learnt(p: *const Protocol, device: u64, day: u3) @FieldType(Slot, "outcome") {
+  var got: @FieldType(@FieldType(Slot, "outcome"), "got") = undefined;
+  var unix_time: i64 = 0;
+  const r = c.skep_device_get_schedule(
+    p.ctx,
+    device,
+    @as(u8, 1) << day,
+    &got.transitions,
+    got.transitions.len,
+    &got.count,
+    &unix_time,
+  );
+  if (r == -@as(c_int, @backingInt(std.posix.E.NOENT))) return .{ .status = unsupported_command };
+  if (r != 0) return .{ .failed = r };
+  got.time = if (unix_time == 0) null else unix_time * 1000;
+  return .{ .got = got };
 }
 
 /// Answers the group's request, if its client is still there, and forgets the group.
@@ -257,6 +299,11 @@ fn writeResult(p: *Protocol, m: *Protocol.Message, group: *const Group) !void {
           try m.j.endObject();
         }
         try m.j.endArray();
+        if (got.time) |t| {
+          var buffer: [32]u8 = undefined;
+          try m.j.objectField("time");
+          try m.j.write(time.format(&buffer, t));
+        }
       },
       .status => |status| {
         try m.j.objectField("status");

@@ -631,7 +631,7 @@ export fn skep_set_schedule(
   return requests.rawCommand(
     ctx,
     &targetOf(setting, thermostat),
-    .command,
+    .set_schedule,
     zcl.ClusterCommand.thermostat.set_weekly_schedule,
     w.buffered(),
     deadline,
@@ -686,6 +686,30 @@ export fn skep_event_get_schedule(
     transitions.?[i] = .{ .minute = t.minute, .heating_setpoint = t.heating_setpoint };
   }
   count.* = day.count;
+  return 0;
+}
+
+export fn skep_device_get_schedule(
+  ctx: *const Context,
+  device: u64,
+  day: u8,
+  transitions: ?[*]Transition,
+  capacity: usize,
+  count: *usize,
+  unix_time: *i64,
+) c_int {
+  const d = ctx.state.?.device(device) orelse return err(.NODEV);
+  if (@popCount(day) != 1 or (capacity > 0 and transitions == null)) return err(.INVAL);
+  const week = d.schedule orelse return err(.NOENT);
+  const kept = week[@ctz(day)] orelse return err(.NOENT);
+  for (kept.transitions[0..@min(capacity, kept.count)], 0..) |t, i| {
+    transitions.?[i] = .{
+      .minute = t.minute,
+      .heating_setpoint = @as(f64, @floatFromInt(t.heating_setpoint)) / 100,
+    };
+  }
+  count.* = kept.count;
+  unix_time.* = kept.unix_time orelse 0;
   return 0;
 }
 
@@ -1782,6 +1806,100 @@ test "a thermostat's weekly schedule is set, and asked a day at a time" {
     .reserved = @splat(0),
   };
   try testing.expectEqual(err(.NODEV), skep_get_schedule(ctx, &other, 0x02, never, &request));
+}
+
+test "what libskep learns of a thermostat's schedule is kept" {
+  var devices = [_]sim.Device{ simThermostat() };
+  devices[0].schedule = &monday;
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  const setting: Setting = .{
+    .device = thermostat_ieee,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  const never = std.math.maxInt(u64);
+  var request: u32 = 0;
+  var transitions: [SKEP_MAX_TRANSITIONS]Transition = undefined;
+  var count: usize = 0;
+  var unix_time: i64 = -1;
+  try testing.expectEqual(
+    err(.NOENT),
+    skep_device_get_schedule(
+      ctx,
+      thermostat_ieee,
+      0x02,
+      &transitions,
+      transitions.len,
+      &count,
+      &unix_time,
+    ),
+  );
+
+  // Set, Monday to Friday, before libskep knows the time.
+  const weekdays = [_]Transition{
+    .{ .minute = 0, .heating_setpoint = 16 },
+    .{ .minute = 390, .heating_setpoint = 19.5 },
+  };
+  try testing.expectEqual(
+    0,
+    skep_set_schedule(ctx, &setting, 0x3e, &weekdays, weekdays.len, never, &request),
+  );
+  _ = try bulbAnswered(ctx);
+  try testing.expectEqual(
+    0,
+    skep_device_get_schedule(
+      ctx,
+      thermostat_ieee,
+      0x20,
+      &transitions,
+      transitions.len,
+      &count,
+      &unix_time,
+    ),
+  );
+  try testing.expectEqual(2, count);
+  try testing.expectEqual(19.5, transitions[1].heating_setpoint);
+  try testing.expectEqual(0, unix_time);
+
+  // Asked Monday: the thermostat's six transitions, in place of what was set, with the time.
+  try testing.expectEqual(0, skep_set_time(ctx, 1_794_865_152, 3600, ctx.now));
+  try testing.expectEqual(0, skep_get_schedule(ctx, &setting, 0x02, never, &request));
+  skep_event_free((try nextOfType(ctx, .request_done)) orelse return error.TestExpectedDone);
+  try testing.expectEqual(
+    0,
+    skep_device_get_schedule(ctx, thermostat_ieee, 0x02, &transitions, 1, &count, &unix_time),
+  );
+  try testing.expectEqual(6, count);
+  try testing.expectEqual(16, transitions[0].heating_setpoint);
+  try testing.expectEqual(1_794_865_152, unix_time);
+
+  // Sent by itself: Monday, as Saturday.
+  var saturday = monday;
+  saturday[1] = 0x40;
+  ctx.driver.?.sim.command(&devices[0], zcl.Cluster.thermostat, 0x00, &saturday);
+  skep_event_free((try nextOfType(ctx, .command)) orelse return error.TestExpectedCommand);
+  try testing.expectEqual(
+    0,
+    skep_device_get_schedule(ctx, thermostat_ieee, 0x40, null, 0, &count, &unix_time),
+  );
+  try testing.expectEqual(6, count);
+  try testing.expectEqual(
+    err(.NOENT),
+    skep_device_get_schedule(ctx, thermostat_ieee, 0x01, null, 0, &count, &unix_time),
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    skep_device_get_schedule(ctx, thermostat_ieee, 0x41, null, 0, &count, &unix_time),
+  );
+  try testing.expectEqual(
+    err(.NODEV),
+    skep_device_get_schedule(ctx, 0x1234, 0x40, null, 0, &count, &unix_time),
+  );
 }
 
 test "a bulb's readings and colour are set by its clusters' commands" {

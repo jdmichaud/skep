@@ -297,9 +297,16 @@ them: "true", "12", "0x0c", "1.5".
 	wakes up. "endpoint" is the first one with the Thermostat cluster when
 	left out.
 	Result: {"days": [{"day", "transitions": [{"time": "HH:MM",
-	"heating_setpoint": _°C_}...]}...]}: from each transition's time, its
-	setpoint holds until the next. A day the thermostat refused has "status"
-	instead of "transitions", one that failed "error", an errno name.
+	"heating_setpoint": _°C_}...], "time"}...]}: from each transition's
+	time, its setpoint holds until the next. The day's "time" is when it was
+	learnt, left out if skepd did not know. A day the thermostat refused
+	has "status" instead of "transitions", one that failed "error", an
+	errno name.
+	A thermostat that cannot be asked, as a Sonoff TRVZB, refuses with
+	status 129 (UNSUP_CLUSTER_COMMAND): such a thermostat sends its schedule
+	by itself once paired and when it is set, and is answered with the days
+	learnt so, or what skep set and it took, without asking it again until
+	*skepd* restarts. A day not learnt keeps the status 129.
 
 *set_schedule* {"device", "endpoint", "days": [_day_...], "transitions": [{"time", "heating_setpoint"}...]}
 	Set the days given to the transitions, 1 to 10. How many a day takes,

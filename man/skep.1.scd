@@ -105,6 +105,9 @@ to drive the terminal, nor to forge lines.
 	separated by commas: *monday*, *mon-fri*, *sat,sun*; *away* is the
 	thermostat's away days. How many transitions a day takes, and from what
 	time, is the thermostat's: a Sonoff TRVZB takes 6, the first at 00:00.
+	Each day ends with how long ago it was learnt. A thermostat that cannot
+	be asked, as a Sonoff TRVZB, shows the days it sent once paired, and
+	those set since; one changed on the thermostat is known if it sent it.
 
 *write* _device_ _endpoint_ _cluster_ _attribute_ _type_ _value_
 	Write an attribute, with its ZCL type named as *skep-protocol*(7) names

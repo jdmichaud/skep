@@ -35,6 +35,8 @@ pub const Device = struct {
   /// A day of its weekly schedule, as Get Weekly Schedule Response carries it, which it answers
   /// Get Weekly Schedule with.
   schedule: ?[]const u8 = null,
+  /// Refuses Get Weekly Schedule, as Sonoff's TRVZB does: UNSUP_CLUSTER_COMMAND.
+  refuses_schedule: bool = false,
   /// Refuses to report the attributes it has no value of, as devices refuse those they lack;
   /// otherwise it takes any reporting.
   reports_its_own_only: bool = false,
@@ -263,8 +265,10 @@ pub const Driver = struct {
         response.write(&w) catch unreachable;
         w.writeAll(dev.schedule.?) catch unreachable;
       } else if (h.cluster_specific) {
+        const refused = dev.refuses_schedule and message.cluster == zcl.Cluster.thermostat and
+          h.command == get_weekly_schedule;
         response.write(&w) catch unreachable;
-        w.writeAll(&.{ h.command, zcl.Status.success }) catch unreachable;
+        w.writeAll(&.{ h.command, if (refused) 0x81 else zcl.Status.success }) catch unreachable;
       } else {
         switch (h.command) {
           zcl.Command.read_attributes => {
@@ -354,6 +358,36 @@ pub const Driver = struct {
     };
     header.write(&w) catch unreachable;
     w.writeAll(records) catch unreachable;
+    frame.len = @intCast(w.end);
+    d.post(.{ .message = frame });
+  }
+
+  /// A simulated device sends a command of a cluster's server side by itself, as a thermostat
+  /// sends its schedule once paired.
+  pub fn command(
+    d: *Driver,
+    dev: *const Device,
+    cluster: u16,
+    command_id: u8,
+    payload: []const u8,
+  ) void {
+    var frame: driver.Frame = .{
+      .address = dev.nwk,
+      .profile = 0x0104,
+      .cluster = cluster,
+      .source_endpoint = 1,
+      .destination_endpoint = 1,
+    };
+    var w: std.Io.Writer = .fixed(&frame.payload);
+    const header: zcl.Header = .{
+      .cluster_specific = true,
+      .from_server = true,
+      .disable_default_response = true,
+      .sequence = 0x42,
+      .command = command_id,
+    };
+    header.write(&w) catch unreachable;
+    w.writeAll(payload) catch unreachable;
     frame.len = @intCast(w.end);
     d.post(.{ .message = frame });
   }

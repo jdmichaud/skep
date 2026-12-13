@@ -15,6 +15,7 @@ const setup = @import("setup.zig");
 const zdo = @import("zdo.zig");
 const zcl = @import("zcl.zig");
 const clock = @import("clock.zig");
+const schedule = @import("schedule.zig");
 const Profile = @import("profile.zig");
 
 const Context = @This();
@@ -644,6 +645,26 @@ pub fn exchangeEnded(ctx: *Context, e: *const exchange.Exchange, outcome: exchan
   }
 }
 
+/// A thermostat's schedule of some days, as Set Weekly Schedule and its response carry it, which
+/// the thermostat sent or took: kept in the state, with when, if libskep knows the time.
+pub fn keepSchedule(ctx: *Context, ieee: u64, payload: []const u8) void {
+  const d = ctx.state.?.device(ieee) orelse return;
+  const day = schedule.parse(payload) catch return;
+  // A sequence that only cools.
+  if (day.days == 0 or day.count == 0) return;
+  var transitions: [schedule.max_transitions]State.Transition = undefined;
+  for (day.transitions[0..day.count], transitions[0..day.count]) |t, *kept| {
+    kept.* = .{
+      .minute = t.minute,
+      .heating_setpoint = @intFromFloat(@round(t.heating_setpoint * 100)),
+    };
+  }
+  const unix_time = if (ctx.wall) |w| w.unixAt(ctx.now) else null;
+  // Out of memory: not kept, as if not heard.
+  d.keepSchedule(ctx.gpa, day.days, transitions[0..day.count], unix_time) catch return;
+  ctx.stateChanged();
+}
+
 /// Forgets a device that left on request: its exchanges go, and so does it.
 pub fn forgetDevice(ctx: *Context, ieee: u64) void {
   ctx.exchanges.forget(ieee);
@@ -1122,6 +1143,11 @@ fn unsolicited(ctx: *Context, d: *const State.Device, frame: *const driver_layer
   }
   const report = !h.cluster_specific and h.command == zcl.Command.report_attributes;
   if (!report and !h.cluster_specific) return;
+  // A thermostat's schedule, sent by itself: some cannot be asked theirs.
+  if (h.from_server and frame.cluster == zcl.Cluster.thermostat and
+    h.command == zcl.ClusterCommand.thermostat.get_weekly_schedule_response) {
+    ctx.keepSchedule(d.ieee, parsed.payload);
+  }
   const event = ctx.spares.pop().?;
   event.type = if (report) .attributes else .command;
   event.device = d.ieee;

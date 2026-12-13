@@ -9,6 +9,12 @@ publishes the section of each released version as its release notes.
 
 ### Added
 
+- libskep keeps the days of a thermostat's weekly schedule it learns, in
+  the state: those the thermostat answers, sends by itself, and takes
+  from `skep_set_schedule()`. `skep_device_get_schedule()` gives them.
+  skep-protocol's `schedule` answers with them for a thermostat that
+  cannot be asked, such as the SONOFF TRVZB, and gives each day's time;
+  `skep schedule` shows how long ago each day was learnt.
 - Thermostats, such as radiator valves: any device with the Thermostat
   cluster is set up to report its temperature, setpoint, mode and
   whether it heats, which are readings, and its setpoint, mode and

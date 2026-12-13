@@ -19,6 +19,8 @@ pub const Kind = enum {
   setting,
   /// A day of a thermostat's weekly schedule asked: it ends with the device's response.
   schedule,
+  /// A thermostat's weekly schedule set: kept once it took it.
+  set_schedule,
   configure,
   bind,
   unbind,
@@ -456,9 +458,17 @@ pub fn ended(
       event.cluster = e.frame.cluster;
       event.command = h.command;
       event.setPayload(frame.payload);
+      if (h.command == zcl.ClusterCommand.thermostat.get_weekly_schedule_response) {
+        ctx.keepSchedule(e.device, frame.payload);
+      }
     },
     // Whatever the device answered, it did not refuse.
     else => {},
+  }
+  if (r.kind == .set_schedule and event.error_code == 0 and event.status == zcl.Status.success) {
+    if (zcl.Frame.parse(e.frame.bytes())) |set| {
+      ctx.keepSchedule(e.device, set.payload);
+    } else |_| {}
   }
   ctx.events.push(event);
 }

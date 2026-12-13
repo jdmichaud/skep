@@ -7,6 +7,7 @@
 //! Addresses and IDs are written most significant byte first, as zigpy writes them.
 
 const std = @import("std");
+const schedule = @import("schedule.zig");
 const zcl = @import("zcl.zig");
 const build_options = @import("build_options");
 const driver = @import("driver/driver.zig");
@@ -52,11 +53,16 @@ pub const Device = struct {
   model: ?[]u8 = null,
   /// Attributes its interview read, which bound its readings: a light's own colour temperatures.
   attributes: []Attribute = &.{},
+  /// A thermostat's weekly schedule, the days libskep learnt.
+  schedule: ?*Week = null,
   progress: Progress = .{},
 
   pub fn deinit(d: *Device, gpa: std.mem.Allocator) void {
     freeEndpoints(gpa, d.endpoints);
     gpa.free(d.attributes);
+    if (d.schedule) |week| {
+      gpa.destroy(week);
+    }
     if (d.manufacturer) |m| {
       gpa.free(m);
     }
@@ -95,6 +101,32 @@ pub const Device = struct {
     d.attributes = grown;
   }
 
+  /// Keeps the transitions of the days `days`, learnt at `unix_time`, in place of what they had.
+  pub fn keepSchedule(
+    d: *Device,
+    gpa: std.mem.Allocator,
+    days: u8,
+    transitions: []const Transition,
+    unix_time: ?i64,
+  ) error{ OutOfMemory }!void {
+    const week = d.schedule orelse week: {
+      const week = try gpa.create(Week);
+      week.* = @splat(null);
+      d.schedule = week;
+      break :week week;
+    };
+    var day: ScheduleDay = .{
+      .count = @intCast(@min(transitions.len, schedule.max_transitions)),
+      .unix_time = unix_time,
+    };
+    @memcpy(day.transitions[0..day.count], transitions[0..day.count]);
+    for (week, 0..) |*kept, bit| {
+      if (days & (@as(u8, 1) << @intCast(bit)) != 0) {
+        kept.* = day;
+      }
+    }
+  }
+
   pub fn endpoint(d: *const Device, id: u8) ?*const Endpoint {
     for (d.endpoints) |*e| {
       if (e.id == id) return e;
@@ -129,6 +161,26 @@ pub const Attribute = struct {
   /// Signed or unsigned, as the attribute's type is: a thermostat's limits are signed.
   value: i64,
 };
+
+/// A change of a thermostat's heating setpoint, as the ZCL carries it.
+pub const Transition = struct {
+  /// Since midnight.
+  minute: u16,
+  /// Hundredths of a degree Celsius.
+  heating_setpoint: i16,
+};
+
+/// A day of a thermostat's weekly schedule, as libskep last learnt it: from the thermostat, or
+/// set and taken.
+pub const ScheduleDay = struct {
+  transitions: [schedule.max_transitions]Transition = undefined,
+  count: u8 = 0,
+  /// When, in seconds since 1970, if libskep knew the time.
+  unix_time: ?i64 = null,
+};
+
+/// A thermostat's days, by their bit in the ZCL's DayOfWeekForSequence.
+pub const Week = [schedule.day_names.len]?ScheduleDay;
 
 /// The most attributes libskep keeps of a device: two bounds on each of its endpoints, more than
 /// any device needs.
@@ -433,6 +485,23 @@ fn writeDevice(j: *std.json.Stringify, d: *const Device) std.Io.Writer.Error!voi
     }
     try j.endArray();
   }
+  if (d.schedule) |week| {
+    try j.objectField("schedule");
+    try j.beginObject();
+    for (week, schedule.day_names) |kept, name| {
+      const day = kept orelse continue;
+      try j.objectField(name);
+      try j.beginObject();
+      if (day.unix_time) |t| {
+        try j.objectField("unix_time");
+        try j.write(t);
+      }
+      try j.objectField("transitions");
+      try j.print("{f}", .{ TransitionList{ .transitions = day.transitions[0..day.count] } });
+      try j.endObject();
+    }
+    try j.endObject();
+  }
   if (d.endpoints.len > 0) {
     try j.objectField("endpoints");
     try j.beginArray();
@@ -471,6 +540,23 @@ const AttributeLine = struct {
       "{{\"endpoint\": {d}, \"cluster\": \"{x:0>4}\", \"id\": \"{x:0>4}\", \"value\": {d}}}",
       .{ l.a.endpoint, l.a.cluster, l.a.id, l.a.value },
     );
+  }
+};
+
+/// Writes a day's transitions on one line, as clusters are.
+const TransitionList = struct {
+  transitions: []const Transition,
+
+  pub fn format(l: TransitionList, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    try w.writeByte('[');
+    for (l.transitions, 0..) |t, i| {
+      try w.print("{s}{{\"minute\": {d}, \"heating_setpoint\": {d}}}", .{
+        if (i == 0) "" else ", ",
+        t.minute,
+        t.heating_setpoint,
+      });
+    }
+    try w.writeByte(']');
   }
 };
 
@@ -637,6 +723,17 @@ fn parseDevice(s: *State, gpa: std.mem.Allocator, entry: *const SkepDevice) Pars
       break;
     }
   }
+  if (entry.schedule) |week| {
+    inline for (comptime std.meta.fieldNames(@TypeOf(week)), 0..) |name, bit| {
+      if (@field(week, name)) |day| {
+        if (day.transitions.len > schedule.max_transitions) return error.Invalid;
+        for (day.transitions) |t| {
+          if (t.minute >= 24 * 60) return error.Invalid;
+        }
+        try d.keepSchedule(gpa, @as(u8, 1) << bit, day.transitions, day.unix_time);
+      }
+    }
+  }
   if (entry.setup) |setup| {
     // "light" was the stage that read the colour temperatures.
     const stage: ?Stage = if (std.mem.eql(u8, setup.stage, "light"))
@@ -693,6 +790,16 @@ const SkepDevice = struct {
   } = &.{},
   /// Before the attributes: a light's colour temperatures, its Physical Min and Max Mireds.
   color_temperature_range: ?struct { min: u16, max: u16 } = null,
+  schedule: ?struct {
+    sunday: ?SkepDay = null,
+    monday: ?SkepDay = null,
+    tuesday: ?SkepDay = null,
+    wednesday: ?SkepDay = null,
+    thursday: ?SkepDay = null,
+    friday: ?SkepDay = null,
+    saturday: ?SkepDay = null,
+    away: ?SkepDay = null,
+  } = null,
   endpoints: []const struct {
     id: u8,
     profile: []const u8,
@@ -701,6 +808,12 @@ const SkepDevice = struct {
     output_clusters: []const []const u8 = &.{},
   } = &.{},
   setup: ?struct { stage: []const u8, step: u16 = 0 } = null,
+};
+
+/// A day of a thermostat's schedule in the "skep" object.
+const SkepDay = struct {
+  unix_time: ?i64 = null,
+  transitions: []const Transition,
 };
 
 /// Hexadecimal digits without 0x: at least `min_digits`, at most as many as the type holds.
@@ -869,6 +982,19 @@ fn expectSameDevices(a: *const State, b: *const State) !void {
       try testing.expectEqualSlices(u16, e.output_clusters, f.output_clusters);
     }
     try testing.expectEqualSlices(Attribute, x.attributes, y.attributes);
+    try testing.expectEqual(x.schedule == null, y.schedule == null);
+    if (x.schedule) |week| {
+      for (week, y.schedule.?) |kept, other| {
+        try testing.expectEqual(kept == null, other == null);
+        const day = kept orelse continue;
+        try testing.expectEqual(day.unix_time, other.?.unix_time);
+        try testing.expectEqualSlices(
+          Transition,
+          day.transitions[0..day.count],
+          other.?.transitions[0..other.?.count],
+        );
+      }
+    }
   }
 }
 
@@ -912,6 +1038,17 @@ test "what libskep learnt of devices is kept" {
   });
   try testing.expectEqual(2, d.attributes.len);
   try testing.expectEqual(370, d.attribute(1, 0x0300, 0x400c));
+  // A thermostat's weekdays, then its Friday changed, when libskep did not know the time.
+  const weekdays = [_]Transition{
+    .{ .minute = 0, .heating_setpoint = 1600 },
+    .{ .minute = 390, .heating_setpoint = 1950 },
+  };
+  try d.keepSchedule(testing.allocator, 0x3e, &weekdays, 1_794_865_152);
+  try d.keepSchedule(testing.allocator, 0x20, weekdays[1..], null);
+  try testing.expectEqual(2, d.schedule.?[1].?.count);
+  try testing.expectEqual(1, d.schedule.?[5].?.count);
+  try testing.expectEqual(null, d.schedule.?[5].?.unix_time);
+  try testing.expectEqual(null, d.schedule.?[0]);
   try testing.expect(d.sleepy());
   try testing.expect(d.endpoint(1).?.hasInput(0x0402));
   // A device known from the "skep" object only.
@@ -1102,6 +1239,11 @@ test "no state libskep writes is longer than max_written_len" {
     // The longest number written.
     .value = std.math.minInt(i64),
   });
+  var week: Week = @splat(ScheduleDay{
+    .transitions = @splat(.{ .minute = 1439, .heating_setpoint = std.math.minInt(i16) }),
+    .count = schedule.max_transitions,
+    .unix_time = std.math.minInt(i64),
+  });
   try s.devices.ensureTotalCapacity(gpa, max_devices);
   for (0..max_devices) |i| {
     s.devices.appendAssumeCapacity(.{
@@ -1112,6 +1254,7 @@ test "no state libskep writes is longer than max_written_len" {
       .manufacturer = &manufacturer,
       .model = &model,
       .attributes = &attributes,
+      .schedule = &week,
       .progress = .{ .stage = .setup, .step = std.math.maxInt(@FieldType(Progress, "step")) },
     });
   }

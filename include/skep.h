@@ -1162,6 +1162,24 @@ int skep_event_get_schedule(const skep_event *event, uint8_t *days, struct skep_
                             size_t capacity, size_t *count);
 
 /*
+ * The heating transitions of one day of a thermostat's schedule (day: one
+ * bit of enum skep_day), as libskep last learnt them: from the
+ * thermostat's answers to skep_get_schedule(), from the schedule it sent
+ * by itself, and from skep_set_schedule() it took. Some thermostats, such
+ * as SONOFF's TRVZB, refuse to be asked their schedule, and send it only
+ * once paired and when it is set: what libskep learnt is all there is.
+ * Kept in the state. *unix_time is when libskep learnt it, in seconds
+ * since 1970, or 0 if it did not know the time (skep_set_time()). Same
+ * capacity and count convention as skep_get_devices().
+ *
+ * Errors: -ENODEV (not a known device), -ENOENT (the day not learnt),
+ * -EINVAL (not one day).
+ */
+int skep_device_get_schedule(const skep_ctx *ctx, uint64_t device, uint8_t day,
+                             struct skep_transition *transitions, size_t capacity, size_t *count,
+                             int64_t *unix_time);
+
+/*
  * Set a light's colour, an sRGB colour given as 0xRRGGBB, with the Color
  * Control cluster of the endpoint: libskep sends the colour's CIE 1931
  * chromaticity (Move to Color). Its brightness is not part of it: the

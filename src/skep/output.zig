@@ -153,6 +153,10 @@ pub fn schedule(x: *const Answer) !u8 {
         try writeNumber(x.out, float(field(t, "heating_setpoint")) orelse 0);
         try x.out.writeAll(" °C");
       }
+      // When it was learnt: long ago, for a thermostat that cannot be asked.
+      if (parseTime(text(field(day, "time")))) |time| {
+        try x.out.print("  {s}", .{ try ago(x.a, x.now - time) });
+      }
     } else if (field(day, "error")) |code| {
       status = failed;
       try x.out.writeAll(errorWords(text(code)));
@@ -867,4 +871,35 @@ test "a reading whose values are names is written by its name" {
   w = .fixed(&buffer);
   try writeReading(&w, mode.value, .summary);
   try testing.expectEqualStrings("mode heat", w.buffered());
+}
+
+test "a schedule is written a day a line, with how long ago it was learnt" {
+  const result = try std.json.parseFromSlice(
+    std.json.Value,
+    testing.allocator,
+    "{\"days\": [{\"day\": \"monday\", \"transitions\": [{\"time\": \"00:00\", \"heating_setpoint\": 16}, " ++
+      "{\"time\": \"06:30\", \"heating_setpoint\": 19.5}], \"time\": \"2026-12-11T12:00:00.000Z\"}, " ++
+      "{\"day\": \"tuesday\", \"status\": 129}]}",
+    .{},
+  );
+  defer result.deinit();
+  var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+  defer arena.deinit();
+  var buffer: [256]u8 = undefined;
+  var out: Io.Writer = .fixed(&buffer);
+  var err: Io.Writer = .fixed(&.{});
+  const x: Answer = .{
+    .out = &out,
+    .err = &err,
+    // Not read by `schedule`.
+    .call = undefined,
+    .result = result.value,
+    .now = parseTime("2026-12-13T12:00:00.000Z").?,
+    .a = arena.allocator(),
+  };
+  try testing.expectEqual(failed, try schedule(&x));
+  try testing.expectEqualStrings(
+    "monday    00:00 16 °C  06:30 19.5 °C  2 d ago\ntuesday   refused, status 0x81\n",
+    out.buffered(),
+  );
 }

@@ -36,6 +36,8 @@ ctx: *c.skep_ctx,
 server: Server,
 names: Names,
 names_path: [:0]const u8,
+/// The thermostats that refused to be asked their schedule: answered with what libskep learnt.
+refusing: std.AutoHashMapUnmanaged(u64, void) = .empty,
 /// The clients' requests that libskep is doing, by libskep's request id.
 pending: std.AutoHashMapUnmanaged(u32, Pending) = .empty,
 /// The clients that watch events, by id.
@@ -117,6 +119,7 @@ pub fn deinit(p: *Protocol) void {
   p.watchers.deinit(p.gpa);
   grouped.deinit(p);
   schedules_.deinit(p);
+  p.refusing.deinit(p.gpa);
   p.names.deinit();
   p.server.deinit();
 }
@@ -1015,6 +1018,69 @@ test "a thermostat's schedule is asked by day, and set" {
     &.{ 0x01, 0x02, 0x22, 0x01, 0x00, 0x00, 0x40, 0x06, 0x86, 0x01, 0x9e, 0x07 },
     sent.bytes()[2..],
   );
+}
+
+test "a thermostat that cannot be asked its schedule is answered from what it sent and was set" {
+  const sim = TestBench.libskep_internal.sim;
+  var devices = [_]sim.Device{.{
+    .ieee = 0x6083dafffe239bc2,
+    .nwk = 0x647f,
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0201 },
+    .output_clusters = &.{},
+    .attributes = &thermostat_attributes,
+    .refuses_schedule = true,
+  }};
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var buffer: [16384]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  bench.pump();
+  bench.sim().device(.{ .ieee = 0x6083dafffe239bc2, .nwk = 0x647f, .kind = .joined });
+  for (0..12) |_| {
+    bench.pump();
+  }
+  // Monday, sent by itself once paired.
+  bench.sim().command(&devices[0], 0x0201, 0x00, &monday);
+  for (0..2) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+
+  // Asked, it refuses: Monday as it sent it, and nothing known of Tuesday.
+  bench.ask(
+    "{\"id\": 2, \"method\": \"schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"monday\", \"tuesday\"]}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  var got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"day\":\"monday\",\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":16}",
+  );
+  try expectContains(got, "\"time\":\"");
+  try expectContains(got, "{\"day\":\"tuesday\",\"status\":129}");
+
+  // Set, then asked again: answered at once from what is kept, without asking it.
+  bench.ask(
+    "{\"id\": 3, \"method\": \"set_schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"tuesday\"], \"transitions\": [{\"time\": \"00:00\", \"heating_setpoint\": 17}]}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+  const sent = bench.sim().sent_len;
+  bench.ask(
+    "{\"id\": 4, \"method\": \"schedule\", \"params\": {\"device\": \"6083dafffe239bc2\", \"days\": [\"tuesday\"]}}\n",
+  );
+  got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"id\":4,\"result\":{\"days\":[{\"day\":\"tuesday\",\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":17}]",
+  );
+  try testing.expectEqual(sent, bench.sim().sent_len);
 }
 
 test "settings skepd cannot make are refused" {
