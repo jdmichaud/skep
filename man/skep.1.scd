@@ -136,6 +136,15 @@ to drive the terminal, nor to forge lines.
 	Switch the device the other way, with the Toggle command of the On/Off
 	cluster of the endpoint, 1 by default.
 
+*update* _device_ _file_
+	Update the device's firmware with the image in _file_: an OTA Upgrade
+	file made for it, as its maker publishes them, newer than what it
+	runs. *skepd* reads the file, so it must be allowed to. The device
+	takes the image at its own pace, minutes to an hour, checks it, then
+	restarts with it; on a terminal, skep shows how far it is. Interrupted,
+	the update is canceled and the device keeps what it runs. A device that
+	sleeps is told when it wakes up: *--timeout* gives up earlier.
+
 *watch*
 	Print what happens on the network, one event per line, until
 	interrupted: its time in UTC, the device, and what happened, such as

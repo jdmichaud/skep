@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init) !u8 {
   for (args, given[1..]) |*arg, typed| {
     arg.* = typed;
   }
-  const call = switch (try commands.parse(arena, args)) {
+  var call = switch (try commands.parse(arena, args)) {
     .help => |command| {
       if (command) |c| {
         try commands.writeHelp(out, c);
@@ -55,9 +55,18 @@ pub fn main(init: std.process.Init) !u8 {
       try commands.writeProblem(err, p);
       return misused;
     },
-    .call => |call| call,
+    .call => |parsed| parsed,
   };
   var request: Io.Writer.Allocating = .init(arena);
+  if (call.form.flow == .update) {
+    // skepd reads the file, from where it runs: by its whole path. And skep watches, for how
+    // far the update is.
+    call.arguments = absolute(arena, call.arguments) catch {
+      try err.writeAll("skep update: cannot tell the current directory\n");
+      return failed;
+    };
+    try request.writer.writeAll("{\"id\":0,\"method\":\"watch\"}\n");
+  }
   try commands.writeRequest(&request.writer, &call);
 
   const fd = connect(arena, init.environ_map, call.global.socket, err) catch return failed;
@@ -68,7 +77,11 @@ pub fn main(init: std.process.Init) !u8 {
   if (call.form.flow == .watch) return watch(&client, init.gpa, out, err, call.global.json);
   // The request is all: skepd answers, then closes.
   _ = linux.shutdown(fd, linux.SHUT.WR);
-  const line = (try client.nextLine()) orelse {
+  const answered = if (call.form.flow == .update)
+    try progress(&client, init.gpa, out, err, call.global.json, try Io.File.stderr().isTty(io))
+  else
+    try client.nextLine();
+  const line = answered orelse {
     try err.print("skep {s}: skepd closed the connection without answering\n", .{ call.name });
     return failed;
   };
@@ -199,6 +212,64 @@ const Client = struct {
     }
   }
 };
+
+/// The arguments of skep update, the file by its whole path: a relative one is from the current
+/// directory, which is not skepd's.
+fn absolute(arena: std.mem.Allocator, arguments: []const []const u8) ![]const []const u8 {
+  const file = arguments[1];
+  if (std.fs.path.isAbsolute(file)) return arguments;
+  var buffer: [4096]u8 = undefined;
+  const n = linux.getcwd(&buffer, buffer.len);
+  if (linux.errno(n) != .SUCCESS or n < 2) return error.NoCurrentDirectory;
+  // The length counts the terminating NUL.
+  const here = buffer[0..n - 1];
+  const whole = try arena.dupe([]const u8, arguments);
+  whole[1] = try std.fs.path.resolve(arena, &.{ here, file });
+  return whole;
+}
+
+/// What skepd says until it answers the update, which is returned: how far the update is, shown
+/// on a terminal on one line that each step overwrites, or printed as it comes for --json.
+fn progress(
+  client: *Client,
+  gpa: std.mem.Allocator,
+  out: *Io.Writer,
+  err: *Io.Writer,
+  json: bool,
+  terminal: bool,
+) !?[]const u8 {
+  var scratch: std.heap.ArenaAllocator = .init(gpa);
+  defer scratch.deinit();
+  var shown = false;
+  defer if (shown) {
+    err.writeAll("\n") catch {};
+    err.flush() catch {};
+  };
+  while (try client.nextLine()) |line| {
+    _ = scratch.reset(.retain_capacity);
+    const message = output.parse(scratch.allocator(), line) catch return line;
+    if (field(message, "event")) |event| {
+      if (!std.mem.eql(u8, output.text(event), "update_progress")) continue;
+      if (json) {
+        try out.print("{s}\n", .{ line });
+        try out.flush();
+      } else if (terminal) {
+        const done = output.integer(field(message, "done")) orelse 0;
+        const total = @max(output.integer(field(message, "total")) orelse 1, 1);
+        try err.print("\r{d} % of {d} bytes", .{ @divTrunc(done * 100, total), total });
+        try err.flush();
+        shown = true;
+      }
+      continue;
+    }
+    // The answer to the watch, which comes first, says nothing.
+    if ((output.integer(field(message, "id")) orelse 1) == 0 and field(message, "error") == null) {
+      continue;
+    }
+    return line;
+  }
+  return null;
+}
 
 fn watch(
   client: *Client,

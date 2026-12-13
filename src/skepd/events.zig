@@ -117,6 +117,20 @@ pub fn handle(p: *Protocol, e: *const c.skep_event) bool {
       writeAttributes(p, &m.j, e, false) catch return false;
       p.broadcast(&m);
     },
+    c.SKEP_EVENT_UPDATE_PROGRESS => {
+      var done: u32 = 0;
+      var total: u32 = 0;
+      if (c.skep_event_get_progress(e, &done, &total) != 0) return false;
+      var m: Message = undefined;
+      m.init(p.gpa);
+      defer m.deinit();
+      deviceEvent(p, &m, "update_progress", c.skep_event_get_device(e)) catch return false;
+      m.j.objectField("done") catch return false;
+      m.j.write(done) catch return false;
+      m.j.objectField("total") catch return false;
+      m.j.write(total) catch return false;
+      p.broadcast(&m);
+    },
     c.SKEP_EVENT_COMMAND => {
       var m: Message = undefined;
       m.init(p.gpa);

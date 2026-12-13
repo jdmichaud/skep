@@ -80,6 +80,7 @@ pub const Method = enum {
   unbind,
   command,
   set,
+  update,
   cancel,
 };
 
@@ -194,6 +195,9 @@ pub fn errnoText(r: c_int) []const u8 {
     .HOSTUNREACH => "the device could not be reached",
     .CANCELED => "canceled",
     .MSGSIZE => "too long for a frame",
+    .BUSY => "an update is under way",
+    .NOEXEC => "the image is not for this device",
+    .ALREADY => "the device runs this version or a newer one",
     else => "failed",
   };
 }
@@ -592,6 +596,7 @@ pub fn timestamp(p: *Protocol, buffer: *[32]u8) []const u8 {
 const testing = std.testing;
 const linux = std.os.linux;
 const Published = @import("Published.zig");
+const StateFile = @import("StateFile.zig");
 
 /// libskep with the sim driver, its network up, and skepd's protocol on a socket in /tmp; for the
 /// tests of other files too.
@@ -1099,6 +1104,92 @@ test "a thermostat that cannot be asked its schedule is answered from what it se
     "{\"id\":4,\"result\":{\"days\":[{\"day\":\"tuesday\",\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":17}]",
   );
   try testing.expectEqual(sent, bench.sim().sent_len);
+}
+
+test "a device's firmware is updated from a file, and how far it is told to those who watch" {
+  const sim = TestBench.libskep_internal.sim;
+  const firmware = TestBench.libskep_internal.firmware;
+  var received: [1024]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 1, .buffer = &received };
+  var devices = [_]sim.Device{.{
+    .ieee = 0x6083dafffe239bc2,
+    .nwk = 0x647f,
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0201 },
+    .output_clusters = &.{ 0x0019 },
+    .firmware = &f,
+  }};
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var buffer: [32768]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  bench.pump();
+  bench.sim().device(.{ .ieee = 0x6083dafffe239bc2, .nwk = 0x647f, .kind = .joined });
+  for (0..12) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+
+  // An image, and what is none, beside the socket.
+  var file: [512]u8 = undefined;
+  const image = firmware.testHeader(&file, 0, &.{}, 200);
+  var image_path: [96]u8 = undefined;
+  var other_path: [96]u8 = undefined;
+  const dir = bench.dir[0..bench.dir_len];
+  const path = try std.fmt.bufPrintSentinel(&image_path, "{s}/image.ota", .{ dir }, 0);
+  const other = try std.fmt.bufPrintSentinel(&other_path, "{s}/notes.txt", .{ dir }, 0);
+  try testing.expect(StateFile.write(path, image) == null);
+  defer _ = linux.unlink(path);
+  try testing.expect(StateFile.write(other, "not an image") == null);
+  defer _ = linux.unlink(other);
+
+  var line: [512]u8 = undefined;
+  const update = "{{\"id\": {d}, \"method\": \"update\", \"params\": {{\"device\": \"6083dafffe239bc2\", \"path\": \"{s}\"}}}}\n";
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 2, "image.ota" }));
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 3, "/nowhere/image.ota" }));
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 4, other }));
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 5, dir }));
+  var got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"id\":2,\"error\":{\"code\":\"EINVAL\",\"message\":\"path: not an absolute path\"",
+  );
+  try expectContains(got, "{\"id\":3,\"error\":{\"code\":\"ENOENT\"");
+  try expectContains(got, "{\"id\":4,\"error\":{\"code\":\"EINVAL\"");
+  try expectContains(got, "is not a firmware image (an OTA Upgrade file)");
+  try expectContains(got, "{\"id\":5,\"error\":{\"code\":\"EINVAL\"");
+  try expectContains(got, "is not a file");
+
+  // Updated: each step told to those who watch, then the answer.
+  bench.ask("{\"id\": 6, \"method\": \"watch\"}\n");
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 7, path }));
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 8, path }));
+  for (0..40) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"id\":8,\"error\":{\"code\":\"EBUSY\",\"message\":\"an update is under way\"",
+  );
+  try expectContains(got, "\"event\":\"update_progress\"");
+  try expectContains(got, "\"device\":\"6083dafffe239bc2\",\"done\":50,\"total\":256}");
+  try expectContains(got, "\"done\":256,\"total\":256}");
+  try expectContains(got, "{\"id\":7,\"result\":{\"status\":0}}");
+  try testing.expectEqual(0x1409, f.version);
+  try testing.expectEqualSlices(u8, image, received[0..f.received]);
+
+  // Again: it runs it already.
+  bench.ask(try std.fmt.bufPrint(&line, update, .{ 9, path }));
+  for (0..8) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(
+    got,
+    "{\"id\":9,\"error\":{\"code\":\"EALREADY\",\"message\":\"the device runs this version or a newer one\"",
+  );
 }
 
 test "settings skepd cannot make are refused" {

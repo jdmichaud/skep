@@ -318,6 +318,24 @@ them: "true", "12", "0x0c", "1.5".
 	and from what time, is the thermostat's: it refuses what it cannot
 	keep. Result: {"status": _ZCL status_}.
 
+*update* {"device", "path": _file_, "timeout"}
+	Update the device's firmware with the image in the file, a ZCL OTA
+	Upgrade file as device makers publish them, which *skepd* reads, as
+	itself, by its absolute path. The device asks for the image a block
+	at a time, checks it, then restarts with it, which takes minutes to an
+	hour; *update_progress* events tell those who *watch* how far it is.
+	One update at a time: another is *EBUSY*. A path that is not absolute,
+	a file that is not a regular one, or not such an image, is *EINVAL*; a
+	missing file *ENOENT*, one *skepd* may not read *EACCES*, one larger
+	than 16 MiB *EFBIG*; a device without the OTA Upgrade cluster
+	*ENOTSUP*. Once the device asks, an image for another kind of device
+	is *ENOEXEC*, and one no newer than what it runs *EALREADY*. A device
+	that started and then asks nothing for an hour is *ETIMEDOUT*.
+	Canceled, also by a client that goes away, the device is told to stop
+	and keeps what it runs.
+	Result: {"status": _ZCL status_}, how the device ended it: 0 once it
+	took the image, or for instance 150, an image it found invalid.
+
 *cancel* {"id": _id_}
 	Give up a pending request of this client, which ends with *ECANCELED*. A
 	request already sent may still take effect. An id that is not pending is
@@ -504,6 +522,10 @@ about a device have "device", and "name" if it has one.
 	A device sent a cluster command. "payload" is its arguments in their
 	ZCL encoding; "arguments" has them decoded, for the commands libskep
 	knows.
+
+*update_progress* {"done": _bytes_, "total": _bytes_}
+	A firmware update of the device went further: how much of the image it
+	was sent, of how much. Once per hundredth of the image at most.
 
 # EXAMPLE
 

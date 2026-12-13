@@ -714,6 +714,10 @@ pub fn showEvent(out: *Io.Writer, e: std.json.Value) !void {
         try showValue(out, attribute);
       }
     }
+  } else if (eq(event, "update_progress")) {
+    const done = integer(field(e, "done")) orelse 0;
+    const total = @max(integer(field(e, "total")) orelse 1, 1);
+    try out.print("firmware update, {d} % of {d} bytes", .{ @divTrunc(done * 100, total), total });
   } else if (eq(event, "command")) {
     try out.print("command 0x{x:0>2} on {d}/0x{x:0>4}", .{
       @as(u64, @intCast(integer(field(e, "command")) orelse 0)),
@@ -951,5 +955,22 @@ test "a schedule is written a day a line, with how long ago it was learnt" {
     "monday    00:00 16 °C  06:30 19.5 °C  2 d ago\n" ++
       "tuesday   not known: the thermostat cannot be asked, and has not sent it\n",
     out.buffered(),
+  );
+}
+
+test "how far a firmware update is, among the events" {
+  const event = try std.json.parseFromSlice(
+    std.json.Value,
+    testing.allocator,
+    "{\"event\": \"update_progress\", \"time\": \"2026-12-13T10:00:00.000Z\", \"device\": \"6083dafffe239bc2\", \"name\": \"valve\", \"done\": 83055, \"total\": 332220}",
+    .{},
+  );
+  defer event.deinit();
+  var buffer: [128]u8 = undefined;
+  var w: Io.Writer = .fixed(&buffer);
+  try showEvent(&w, event.value);
+  try testing.expectEqualStrings(
+    "2026-12-13T10:00:00.000Z valve: firmware update, 25 % of 332220 bytes\n",
+    w.buffered(),
   );
 }

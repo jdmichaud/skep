@@ -512,6 +512,75 @@ pub fn set(
   try p.wait(req, .{ .client = client.id, .id = id, .method = .set });
 }
 
+pub fn update(
+  p: *Protocol,
+  a: std.mem.Allocator,
+  client: *Server.Client,
+  id: i64,
+  ps: Params,
+) Error!void {
+  try p.params(ps, &.{ "device", "path", "timeout" });
+  const ieee = try p.deviceOf(ps.get("device"));
+  const path = switch (ps.get("path") orelse return p.fail("EINVAL", "no path", .{})) {
+    .string => |s| s,
+    else => return p.fail("EINVAL", "path: a string", .{}),
+  };
+  // skepd's working directory is not the client's.
+  if (!std.fs.path.isAbsolute(path)) return p.fail("EINVAL", "path: not an absolute path", .{});
+  const deadline = try p.deadlineOf(ps.get("timeout"));
+  try p.room(client);
+  const image = try readImage(p, a, path);
+  var req: u32 = 0;
+  const r = c.skep_update_firmware(p.ctx, ieee, image.ptr, image.len, deadline, &req);
+  if (libskep.is(r, .INVAL)) {
+    return p.fail("EINVAL", "{s} is not a firmware image (an OTA Upgrade file)", .{ path });
+  }
+  if (libskep.is(r, .OPNOTSUPP)) {
+    return p.fail("ENOTSUP", "the device does not update its firmware over the air", .{});
+  }
+  if (r != 0) return p.failErrno(r);
+  try p.wait(req, .{ .client = client.id, .id = id, .method = .update });
+}
+
+/// The file a client names as a firmware image, which skepd reads as itself: a regular file,
+/// of an image's size at most.
+fn readImage(p: *Protocol, a: std.mem.Allocator, path: []const u8) Error![]const u8 {
+  const linux = std.os.linux;
+  const name = try a.dupeSentinel(u8, path, 0);
+  // Not waiting for a FIFO's writer: it is refused below.
+  const rc = linux.open(name, .{ .ACCMODE = .RDONLY, .CLOEXEC = true, .NONBLOCK = true }, 0);
+  switch (linux.errno(rc)) {
+    .SUCCESS => {},
+    .NOENT => return p.fail("ENOENT", "no file {s}", .{ path }),
+    .ACCES, .PERM => return p.fail("EACCES", "skepd may not read {s}", .{ path }),
+    else => |e| return p.fail("EIO", "cannot open {s}: {t}", .{ path, e }),
+  }
+  const fd: linux.fd_t = @intCast(rc);
+  defer _ = linux.close(fd);
+  var st: linux.Statx = undefined;
+  const mask: linux.STATX = .{ .TYPE = true, .SIZE = true };
+  if (linux.errno(linux.statx(fd, "", linux.AT.EMPTY_PATH, mask, &st)) != .SUCCESS or
+    st.mode & linux.S.IFMT != linux.S.IFREG) {
+    return p.fail("EINVAL", "{s} is not a file", .{ path });
+  }
+  if (st.size > c.SKEP_MAX_IMAGE_SIZE) {
+    return p.fail("EFBIG", "{s} is larger than a firmware image", .{ path });
+  }
+  const image = try a.alloc(u8, @intCast(st.size));
+  var len: usize = 0;
+  while (len < image.len) {
+    const n = linux.read(fd, image[len..].ptr, image.len - len);
+    switch (linux.errno(n)) {
+      .SUCCESS => {},
+      .INTR => continue,
+      else => |e| return p.fail("EIO", "cannot read {s}: {t}", .{ path, e }),
+    }
+    if (n == 0) break;
+    len += n;
+  }
+  return image[0..len];
+}
+
 pub fn cancel(
   p: *Protocol,
   _: std.mem.Allocator,

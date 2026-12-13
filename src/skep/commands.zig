@@ -34,6 +34,8 @@ pub const Kind = enum {
   days,
   /// A change of a thermostat's setpoint: 07:00/19.
   transition,
+  /// A file's path.
+  file,
 };
 
 pub const Argument = struct {
@@ -98,6 +100,8 @@ pub const Flow = enum {
   get,
   /// The device's description, then reads of the readings named.
   read_readings,
+  /// One request, which takes long: how far it is, from the events, then its answer.
+  update,
 };
 
 pub const Form = struct {
@@ -618,6 +622,26 @@ pub const commands = [_]Command{
     .params = toggleParams,
   },
   .{
+    .names = &.{ "update" },
+    .method = "update",
+    .forms = &.{.{
+      .arguments = &.{
+        device,
+        argument("file", .file, "a firmware image for it: an OTA Upgrade file, from its maker"),
+      },
+      .flow = .update,
+    }},
+    .summary = "update a device's firmware from an image file",
+    .help =
+    \\Gives the device a new firmware, from a file that skepd reads, and says how far it is. The
+    \\device takes it at its own pace, minutes to an hour, checks it, then restarts with it. It
+    \\takes an image made for it, and newer than what it runs. Interrupted, the update is
+    \\canceled, and the device keeps what it runs. A device that sleeps is told when it wakes
+    \\up: --timeout gives up earlier.
+    ,
+    .params = updateParams,
+  },
+  .{
     .names = &.{ "watch" },
     .method = "watch",
     .forms = &.{.{ .arguments = &.{}, .flow = .watch }},
@@ -846,7 +870,7 @@ fn check(
   form: ?*const Form,
 ) error{ OutOfMemory }!?[]const u8 {
   switch (arg.kind) {
-    .device, .value => if (value.len == 0) return "empty",
+    .device, .value, .file => if (value.len == 0) return "empty",
     .name => {
       if (value.len == 0 or value.len > 64) return "from 1 to 64 bytes";
       for (value) |b| {
@@ -1055,7 +1079,7 @@ pub fn writeRequest(w: *Io.Writer, call: *const Call) Stringify.Error!void {
     switch (call.form.flow) {
       .get => "device",
       .read_readings => "read_readings",
-      .request, .watch => call.form.method orelse call.command.method,
+      .request, .watch, .update => call.form.method orelse call.command.method,
     },
   );
   try j.objectField("params");
@@ -1090,6 +1114,16 @@ fn removeParams(j: *Stringify, call: *const Call) Stringify.Error!void {
   // A device that is gone never answers: give up after a minute, unless told otherwise.
   try j.objectField("timeout");
   try writeSeconds(j, call.global.timeout orelse "60");
+}
+
+fn updateParams(j: *Stringify, call: *const Call) Stringify.Error!void {
+  try deviceParams(j, call);
+  try j.objectField("path");
+  try j.write(call.get("file").?);
+  if (call.global.timeout) |t| {
+    try j.objectField("timeout");
+    try writeSeconds(j, t);
+  }
 }
 
 fn renameParams(j: *Stringify, call: *const Call) Stringify.Error!void {
@@ -1548,6 +1582,10 @@ test "command lines become requests" {
   );
   try expectParsed(&.{ "rename", "lamp" }, "\"params\":{\"device\":\"lamp\",\"name\":null}");
   try expectParsed(&.{ "remove", "lamp" }, "\"timeout\":60");
+  try expectParsed(
+    &.{ "update", "valve", "/tmp/trvzb.ota", "--timeout", "3600" },
+    "\"method\":\"update\",\"params\":{\"device\":\"valve\",\"path\":\"/tmp/trvzb.ota\",\"timeout\":3600}",
+  );
   try expectParsed(&.{ "--version" }, "version");
 }
 

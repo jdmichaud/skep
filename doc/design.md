@@ -707,9 +707,22 @@ themselves.
 - After a cancellation or a restart, a device that goes on asking for
   blocks is told to stop (ABORT), rather than left to ask until it
   gives up.
-- Images come from the user, as files (see skepd and skep). Looking them
-  up and downloading them, as Zigbee2MQTT does from a public index, is
-  not skepd's work nor libskep's; a separate tool can do it later.
+- Images come from the user, as files. Looking them up and downloading
+  them, as Zigbee2MQTT does from a public index, is not skepd's work
+  nor libskep's; a separate tool can do it later.
+- skepd reads the file a client names (`update`, `skep update`), by its
+  absolute path: skep-protocol stays one short line a request. A client
+  on the socket already rules the network, and the file is only ever
+  parsed as an image; skepd refuses what is not a regular file, and more
+  than an image's size.
+  - Not chosen: the image's bytes in skep-protocol, which would need an
+    upload in several requests, with its own states and limits; nor a
+    directory of images that skepd picks from, which makes the choice
+    of the image skepd's.
+- How far an update is goes to the clients that watch, as any event.
+  `skep update` watches on the connection it asks on, and shows it on a
+  terminal. A client that goes away cancels its update, as its other
+  requests: an interrupted `skep update` stops it.
 - The message sequence follows zigbee-herdsman's (MIT), with its notice
   in `src/firmware.zig`.
 
