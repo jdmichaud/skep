@@ -134,3 +134,24 @@ test "a schedule is written as Set Weekly Schedule carries it" {
   try writeGet(&w, 0x40);
   try testing.expectEqualSlices(u8, &.{ 0x40, 0x01 }, w.buffered());
 }
+
+test "fuzz: a schedule from a device is parsed safely, and written back the same" {
+  try testing.fuzz({}, fuzzParse, .{});
+}
+
+fn fuzzParse(_: void, smith: *testing.Smith) !void {
+  var input: [80]u8 = undefined;
+  const len = smith.slice(&input);
+  const day = parse(input[0..len]) catch return;
+  try testing.expect(day.count <= max_transitions);
+  // A heating schedule read is written as it was, when it is one Set Weekly Schedule takes.
+  if (day.count == 0 or day.days == 0 or input[2] != heat) return;
+  var buffer: [3 + 4 * max_transitions]u8 = undefined;
+  var w: Io.Writer = .fixed(&buffer);
+  writeSet(&w, day.days, day.transitions[0..day.count]) catch |e| switch (e) {
+    // A time past 23:59, which a device may send.
+    error.Invalid => return,
+    else => return e,
+  };
+  try testing.expectEqualSlices(u8, input[0..3 + 4 * day.count], w.buffered());
+}

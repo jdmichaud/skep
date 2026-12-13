@@ -87,6 +87,7 @@ pub fn build(b: *std.Build) !void {
           "fuzz: the decoder survives any input",
           "fuzz: decoding gives back what was encoded",
           "fuzz: parsing survives any parameters",
+          "fuzz: a schedule from a device is parsed safely, and written back the same",
         },
       },
       .{
