@@ -24,6 +24,16 @@
   at most 72 characters), a blank line, then a body explaining what changed
   and why. Do not explain how; the code shows that.
 
+## Design
+
+- Follow `DESIGN_PRINCIPLES.md` when designing a change. They are
+  heuristics, which conflict at times: weigh them for what keeps the
+  cost of change low.
+- What a Zigbee cluster standardises is supported for every device that
+  has the cluster, not for one model. What a vendor adds is supported for
+  every device compatible with it, such as those with the vendor's
+  cluster, in code of its own.
+
 ## Documentation
 
 - Read `doc/design.md` before changing the architecture or the C API. When
