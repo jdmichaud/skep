@@ -32,6 +32,9 @@ pub const Device = struct {
   color_temperature_range: ?[2]u16 = null,
   /// The values of its endpoint's attributes, which it answers reads with.
   attributes: []const Attribute = &.{},
+  /// A day of its weekly schedule, as Get Weekly Schedule Response carries it, which it answers
+  /// Get Weekly Schedule with.
+  schedule: ?[]const u8 = null,
   /// Refuses to report the attributes it has no value of, as devices refuse those they lack;
   /// otherwise it takes any reporting.
   reports_its_own_only: bool = false,
@@ -252,7 +255,14 @@ pub const Driver = struct {
         .sequence = h.sequence,
         .command = zcl.Command.default_response,
       };
-      if (h.cluster_specific) {
+      const get_weekly_schedule = zcl.ClusterCommand.thermostat.get_weekly_schedule;
+      if (h.cluster_specific and message.cluster == zcl.Cluster.thermostat and
+        h.command == get_weekly_schedule and dev.schedule != null) {
+        response.cluster_specific = true;
+        response.command = zcl.ClusterCommand.thermostat.get_weekly_schedule_response;
+        response.write(&w) catch unreachable;
+        w.writeAll(dev.schedule.?) catch unreachable;
+      } else if (h.cluster_specific) {
         response.write(&w) catch unreachable;
         w.writeAll(&.{ h.command, zcl.Status.success }) catch unreachable;
       } else {

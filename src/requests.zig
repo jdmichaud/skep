@@ -17,6 +17,8 @@ pub const Kind = enum {
   write,
   /// A reading set by writing its attribute: it ends with the attribute's status.
   setting,
+  /// A day of a thermostat's weekly schedule asked: it ends with the device's response.
+  schedule,
   configure,
   bind,
   unbind,
@@ -207,6 +209,35 @@ pub fn setting(
     .attribute = attribute,
     .value = value,
   });
+}
+
+/// A cluster command whose payload is already written, as the weekly schedule's commands are:
+/// `.command` ends with the device's status, `.schedule` with the response it answers with.
+pub fn rawCommand(
+  ctx: *Context,
+  target: *const Target,
+  kind: Kind,
+  command_id: u8,
+  payload: []const u8,
+  deadline: u64,
+  id: *u32,
+) c_int {
+  const Payload = struct {
+    bytes: []const u8,
+    fn write(p: @This(), w: *std.Io.Writer) error{ WriteFailed, BadValue }!void {
+      try w.writeAll(p.bytes);
+    }
+  };
+  return zclRequest(
+    ctx,
+    target,
+    .{ .id = 0, .kind = kind },
+    true,
+    command_id,
+    deadline,
+    id,
+    Payload{ .bytes = payload },
+  );
 }
 
 pub fn configure(
@@ -419,6 +450,12 @@ pub fn ended(
     .setting => {
       event.status = zcl.statusOf(frame.payload, h.command, r.attributes[0]) catch
         zcl.Status.failure;
+    },
+    // The response of the cluster, which skep_event_get_schedule() reads.
+    .schedule => if (h.cluster_specific and h.from_server) {
+      event.cluster = e.frame.cluster;
+      event.command = h.command;
+      event.setPayload(frame.payload);
     },
     // Whatever the device answered, it did not refuse.
     else => {},

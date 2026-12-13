@@ -16,6 +16,7 @@ const setup = @import("setup.zig");
 const readings = @import("readings.zig");
 const Profile = @import("profile.zig");
 const clock = @import("clock.zig");
+const schedule = @import("schedule.zig");
 pub const zcl = @import("zcl.zig");
 pub const sim = @import("driver/sim/sim.zig");
 const driver_layer = @import("driver/driver.zig");
@@ -592,6 +593,100 @@ export fn skep_set_reading(
       request,
     ),
   };
+}
+
+/// `struct skep_transition`.
+pub const Transition = extern struct {
+  minute: u16,
+  heating_setpoint: f64,
+  reserved: [2]u64 = @splat(0),
+};
+
+const thermostat = zcl.Cluster.thermostat;
+const SKEP_MAX_TRANSITIONS = schedule.max_transitions;
+
+export fn skep_set_schedule(
+  ctx: *Context,
+  setting: *const Setting,
+  days: u8,
+  transitions: ?[*]const Transition,
+  count: usize,
+  deadline: u64,
+  request: *u32,
+) c_int {
+  const e = switch (endpointOf(ctx, setting)) {
+    .endpoint => |e| e,
+    .err => |code| return code,
+  };
+  if (!e.endpoint.hasInput(thermostat)) return err(.NOENT);
+  if (count > schedule.max_transitions or (count > 0 and transitions == null)) return err(.INVAL);
+  var list: [schedule.max_transitions]schedule.Transition = undefined;
+  for (transitions.?[0..count], list[0..count]) |t, *l| {
+    if (!std.mem.allEqual(u64, &t.reserved, 0)) return err(.INVAL);
+    l.* = .{ .minute = t.minute, .heating_setpoint = t.heating_setpoint };
+  }
+  var payload: [3 + 4 * schedule.max_transitions]u8 = undefined;
+  var w: std.Io.Writer = .fixed(&payload);
+  schedule.writeSet(&w, days, list[0..count]) catch return err(.INVAL);
+  return requests.rawCommand(
+    ctx,
+    &targetOf(setting, thermostat),
+    .command,
+    zcl.ClusterCommand.thermostat.set_weekly_schedule,
+    w.buffered(),
+    deadline,
+    request,
+  );
+}
+
+export fn skep_get_schedule(
+  ctx: *Context,
+  setting: *const Setting,
+  day: u8,
+  deadline: u64,
+  request: *u32,
+) c_int {
+  const e = switch (endpointOf(ctx, setting)) {
+    .endpoint => |e| e,
+    .err => |code| return code,
+  };
+  if (!e.endpoint.hasInput(thermostat)) return err(.NOENT);
+  // One day: a thermostat answers as many responses as days asked, and a request ends with one.
+  if (@popCount(day) != 1) return err(.INVAL);
+  var payload: [2]u8 = undefined;
+  var w: std.Io.Writer = .fixed(&payload);
+  schedule.writeGet(&w, day) catch unreachable;
+  return requests.rawCommand(
+    ctx,
+    &targetOf(setting, thermostat),
+    .schedule,
+    zcl.ClusterCommand.thermostat.get_weekly_schedule,
+    w.buffered(),
+    deadline,
+    request,
+  );
+}
+
+export fn skep_event_get_schedule(
+  event: *const Event,
+  days: *u8,
+  transitions: ?[*]Transition,
+  capacity: usize,
+  count: *usize,
+) c_int {
+  if (event.type != .request_done and event.type != .command) return err(.INVAL);
+  if (event.cluster != thermostat or
+    event.command != zcl.ClusterCommand.thermostat.get_weekly_schedule_response) {
+    return err(.INVAL);
+  }
+  if (capacity > 0 and transitions == null) return err(.INVAL);
+  const day = schedule.parse(event.payload[0..event.payload_len]) catch return err(.PROTO);
+  days.* = day.days;
+  for (day.transitions[0..@min(capacity, day.count)], 0..) |t, i| {
+    transitions.?[i] = .{ .minute = t.minute, .heating_setpoint = t.heating_setpoint };
+  }
+  count.* = day.count;
+  return 0;
 }
 
 export fn skep_set_color(
@@ -1589,6 +1684,106 @@ test "devices read the time the application gives, from their model's epoch" {
   );
 }
 
+/// Monday, as the TRVZB sent it.
+const monday = [_]u8{
+  0x06,
+  0x02,
+  0x01,
+  0x00,
+  0x00,
+  0x40,
+  0x06,
+  0xa4,
+  0x01,
+  0x6c,
+  0x07,
+  0x58,
+  0x02,
+  0x40,
+  0x06,
+  0x58,
+  0x02,
+  0x40,
+  0x06,
+  0xfc,
+  0x03,
+  0x6c,
+  0x07,
+  0x64,
+  0x05,
+  0x40,
+  0x06,
+};
+
+test "a thermostat's weekly schedule is set, and asked a day at a time" {
+  var devices = [_]sim.Device{ simThermostat() };
+  devices[0].schedule = &monday;
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  const setting: Setting = .{
+    .device = thermostat_ieee,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  const never = std.math.maxInt(u64);
+  var request: u32 = 0;
+
+  // Monday to Friday: 16 °C from midnight, 19.5 °C from 06:30.
+  const week = [_]Transition{
+    .{ .minute = 0, .heating_setpoint = 16 },
+    .{ .minute = 390, .heating_setpoint = 19.5 },
+  };
+  try testing.expectEqual(
+    0,
+    skep_set_schedule(ctx, &setting, 0x3e, &week, week.len, never, &request),
+  );
+  const set = try bulbAnswered(ctx);
+  try testing.expectEqualSlices(
+    u8,
+    &.{ 0x01, 0x02, 0x3e, 0x01, 0x00, 0x00, 0x40, 0x06, 0x86, 0x01, 0x9e, 0x07 },
+    set[2..],
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    skep_set_schedule(ctx, &setting, 0, &week, week.len, never, &request),
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    skep_set_schedule(ctx, &setting, 0x3e, &week, 0, never, &request),
+  );
+
+  // Monday, asked: its six transitions.
+  try testing.expectEqual(err(.INVAL), skep_get_schedule(ctx, &setting, 0x06, never, &request));
+  try testing.expectEqual(0, skep_get_schedule(ctx, &setting, 0x02, never, &request));
+  const done = (try nextOfType(ctx, .request_done)) orelse return error.TestExpectedDone;
+  defer skep_event_free(done);
+  try testing.expectEqual(0, skep_event_get_error(done));
+  var days: u8 = 0;
+  var transitions: [SKEP_MAX_TRANSITIONS]Transition = undefined;
+  var count: usize = 0;
+  try testing.expectEqual(
+    0,
+    skep_event_get_schedule(done, &days, &transitions, transitions.len, &count),
+  );
+  try testing.expectEqual(0x02, days);
+  try testing.expectEqual(6, count);
+  try testing.expectEqual(420, transitions[1].minute);
+  try testing.expectEqual(19, transitions[1].heating_setpoint);
+
+  // A device the network does not have.
+  const other: Setting = .{
+    .device = 0x1234,
+    .endpoint = 1,
+    .transition = 0,
+    .reserved = @splat(0),
+  };
+  try testing.expectEqual(err(.NODEV), skep_get_schedule(ctx, &other, 0x02, never, &request));
+}
+
 test "a bulb's readings and colour are set by its clusters' commands" {
   var devices = [_]sim.Device{ simBulb() };
   const ctx = try simContext(&testing.allocator, &devices);
@@ -2346,6 +2541,7 @@ test {
   _ = @import("profile.zig");
   _ = @import("vendors.zig");
   _ = @import("clock.zig");
+  _ = @import("schedule.zig");
   _ = @import("driver/driver.zig");
   _ = @import("driver/ezsp/ezsp.zig");
   _ = @import("ezsp_fuzz.zig");

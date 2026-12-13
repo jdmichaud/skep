@@ -39,6 +39,7 @@ test "the structs of skep.h are laid out as libskep's" {
   try expectSameLayout(Event.CReading, c.struct_skep_reading);
   try expectSameLayout(readings.CSource, c.struct_skep_reading_source);
   try expectSameLayout(readings.CValue, c.struct_skep_reading_value);
+  try expectSameLayout(skep.Transition, c.struct_skep_transition);
   try expectSameLayout(readings.CSetting, c.struct_skep_setting);
 }
 

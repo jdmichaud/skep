@@ -586,8 +586,10 @@ themselves.
   answers a request for several days with as many responses, and one
   request has one end. Heating only: cooling setpoints are skipped.
   How many transitions a day takes is the device's: it refuses more.
-  skep-protocol's `schedule` and `set_schedule`, and `skep schedule`.
-  Not done yet.
+  `skep_event_get_schedule()` reads a day from the request's end, and
+  from the responses a thermostat sends by itself, as the TRVZB does once
+  it joins. skep-protocol's `schedule` and `set_schedule`, and `skep
+  schedule`: not done yet.
 
 ### Time
 

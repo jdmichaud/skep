@@ -1094,6 +1094,73 @@ struct skep_setting {
 int skep_set_reading(skep_ctx *ctx, const struct skep_setting *setting, const char *reading,
                      double value, uint64_t deadline, uint32_t *request);
 
+/* Thermostats ------------------------------------------------------------ */
+
+/* The most transitions a day of a weekly schedule takes. */
+#define SKEP_MAX_TRANSITIONS 10
+
+/* The days of a weekly schedule, as bits, as the ZCL counts them; and the
+ * away days, a thermostat's away or holiday programme. */
+enum skep_day {
+  SKEP_SUNDAY = 1 << 0,
+  SKEP_MONDAY = 1 << 1,
+  SKEP_TUESDAY = 1 << 2,
+  SKEP_WEDNESDAY = 1 << 3,
+  SKEP_THURSDAY = 1 << 4,
+  SKEP_FRIDAY = 1 << 5,
+  SKEP_SATURDAY = 1 << 6,
+  SKEP_AWAY = 1 << 7,
+};
+
+/* A change of a thermostat's heating setpoint, at a time of day. */
+struct skep_transition {
+  uint16_t minute; /* since midnight: 0 to 1439 */
+  double heating_setpoint; /* °C */
+  uint64_t reserved[2]; /* for later versions; must be 0 */
+};
+
+/*
+ * Set the heating setpoints a thermostat follows in its "auto" mode on the
+ * days given (enum skep_day, or'ed), to the transitions, in order of time:
+ * from each, its setpoint holds until the next. The Thermostat cluster's
+ * Set Weekly Schedule, to the setting's device and endpoint (its transition
+ * is ignored). How many transitions a day takes, and from what time, is
+ * the device's: it refuses what it cannot keep, with the status that
+ * SKEP_EVENT_REQUEST_DONE carries.
+ *
+ * Errors: -ENOENT (no Thermostat cluster on the endpoint), -EINVAL (no
+ * days, no transitions or more than SKEP_MAX_TRANSITIONS, a time past
+ * 23:59, a setpoint the ZCL cannot carry), and those of all requests.
+ */
+int skep_set_schedule(skep_ctx *ctx, const struct skep_setting *setting, uint8_t days,
+                      const struct skep_transition *transitions, size_t count, uint64_t deadline,
+                      uint32_t *request);
+
+/*
+ * Ask a thermostat the heating setpoints of one day of its schedule (day:
+ * one bit of enum skep_day). SKEP_EVENT_REQUEST_DONE gives them with
+ * skep_event_get_schedule(), or carries the status it refused with. One
+ * day at a time: a thermostat answers as many responses as days asked.
+ *
+ * Errors: -ENOENT (no Thermostat cluster on the endpoint), -EINVAL (not
+ * one day), and those of all requests.
+ */
+int skep_get_schedule(skep_ctx *ctx, const struct skep_setting *setting, uint8_t day,
+                      uint64_t deadline, uint32_t *request);
+
+/*
+ * SKEP_EVENT_REQUEST_DONE of skep_get_schedule(), and SKEP_EVENT_COMMAND of
+ * a Get Weekly Schedule Response a thermostat sent by itself, as some do
+ * once they join: the days it is of, and their heating transitions (none
+ * for a schedule that only cools). Same capacity and count convention as
+ * skep_get_devices().
+ *
+ * Errors: -EINVAL (another event), -EPROTO (a schedule that cannot be
+ * read).
+ */
+int skep_event_get_schedule(const skep_event *event, uint8_t *days, struct skep_transition *transitions,
+                            size_t capacity, size_t *count);
+
 /*
  * Set a light's colour, an sRGB colour given as 0xRRGGBB, with the Color
  * Control cluster of the endpoint: libskep sends the colour's CIE 1931
