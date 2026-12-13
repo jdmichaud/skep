@@ -7,6 +7,8 @@ publishes the section of each released version as its release notes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
 ### Added
 
 - Firmware updates: `skep_update_firmware()` gives a device an OTA
