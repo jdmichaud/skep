@@ -1117,7 +1117,8 @@ test "a read of readings is canceled as one, and fails as one when all its reads
   for (0..8) |_| {
     bench.pump();
   }
-  // Asleep by now.
+  // Asleep by now, longer than its parent holds a frame for it: what is sent is not picked up.
+  devices[0].silent = true;
   bench.protocol.now += 60_000;
   bench.pump();
   _ = bench.received(&buffer);

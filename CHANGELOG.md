@@ -41,6 +41,11 @@ publishes the section of each released version as its release notes.
 
 ### Changed
 
+- Requests to sleepy devices, such as radiator valves, go out at once:
+  the device's parent holds them until it polls, within seconds for a
+  valve. Only a device that does not pick one up, as a sensor that
+  sleeps longer, has its requests wait until it is heard from; they
+  waited for that from the start.
 - skepd forgets the devices' last readings when the network goes down,
   as when the dongle is unplugged, rather than give them as current:
   they come back as devices report or are read once it is up again.

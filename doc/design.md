@@ -360,12 +360,18 @@ The API is in [include/skep.h](../include/skep.h).
   - Interviews, setups and requests are made of exchanges: a frame, and
     the answer it waits for, matched by its ZDO or ZCL sequence number.
     A device has one under way at a time, so that what is asked of it
-    goes out in order. A sleepy device is counted awake for 10 s after
-    it is heard from; what is for it waits until then. A device that
-    does not pick a frame up, or does not answer within 10 s of its
-    delivery, is silent until heard from again: its setup waits, its
-    requests too if it sleeps, and requests to a device that does not
-    sleep fail with -EHOSTUNREACH or -ETIMEDOUT.
+    goes out in order. What is for a sleepy device goes out at once too:
+    its parent holds it for its next poll, 7.68 s at most, which reaches
+    a device that polls often, as a radiator valve does, within seconds.
+    A device that does not pick a frame up, as a sensor that sleeps
+    longer, or does not answer within 10 s of its delivery, is silent
+    until heard from again: its setup waits, its requests too if it
+    sleeps, and requests to a device that does not sleep fail with
+    -EHOSTUNREACH or -ETIMEDOUT.
+    - Not chosen any more: counting a sleepy device awake for 10 s after
+      it is heard from, and holding what is for it until then. Requests to
+      a valve, which sends nothing while its temperature holds, waited
+      minutes for its next report, though it polls every few seconds.
   - A sleepy sensor stays awake for a few seconds after joining, often
     not long enough for the whole setup. libskep records how far each
     device's setup has got, in the state so that a restart does not lose

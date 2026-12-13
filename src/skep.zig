@@ -1926,6 +1926,49 @@ test "a device that joins is interviewed, set up, and reports" {
   try testing.expectEqualStrings("battery_voltage", std.mem.span(sources[3].name));
 }
 
+test "a sleepy device is sent to at once, and waits once it does not pick a frame up" {
+  var devices = [_]sim.Device{.{ .ieee = sensor_ieee, .nwk = 0x1bce, .rx_on_when_idle = false }};
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = sensor_ieee, .nwk = 0x1bce, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  const target: requests.Target = .{
+    .device = sensor_ieee,
+    .endpoint = 1,
+    .cluster = 0x0402,
+    .manufacturer_code = 0,
+    .reserved = @splat(0),
+  };
+  const ids = [_]u16{ 0x0000 };
+  var request: u32 = 0;
+
+  // Long after it was last heard from: sent at once, for its parent to hold until it polls.
+  ctx.now += 3600 * 1000;
+  try testing.expectEqual(
+    0,
+    skep_read_attributes(ctx, &target, &ids, ids.len, std.math.maxInt(u64), &request),
+  );
+  const answered = (try nextOfType(ctx, .request_done)) orelse return error.TestExpectedDone;
+  try testing.expectEqual(0, skep_event_get_error(answered));
+  skep_event_free(answered);
+
+  // Asleep longer than its parent holds a frame: not picked up, so the request waits until the
+  // device is heard from, rather than failing.
+  devices[0].silent = true;
+  try testing.expectEqual(
+    0,
+    skep_read_attributes(ctx, &target, &ids, ids.len, std.math.maxInt(u64), &request),
+  );
+  try testing.expectEqual(null, try nextOfType(ctx, .request_done));
+  devices[0].silent = false;
+  ctx.driver.?.sim.report(&devices[0], 0x0402, &.{ 0x00, 0x00, 0x29, 0xc3, 0x08 });
+  const done = (try nextOfType(ctx, .request_done)) orelse return error.TestExpectedDone;
+  defer skep_event_free(done);
+  try testing.expectEqual(request, skep_event_get_request(done));
+  try testing.expectEqual(0, skep_event_get_error(done));
+}
+
 test "a device that falls silent is set up further when it is next heard from" {
   var devices = [_]sim.Device{.{
     .ieee = sensor_ieee,

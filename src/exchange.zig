@@ -3,11 +3,12 @@
 //! them.
 //!
 //! A device has one exchange under way at a time, so that what is asked of it goes out in the
-//! order it was asked. A sleepy end device hears only what its parent holds for it when it polls,
-//! which it does while awake: what is for it waits until it is heard from. A device that does not
-//! pick an exchange up, or does not answer, is silent: nothing more goes to it until it is heard
-//! from, and its exchanges wait, except the application's requests to a device that does not
-//! sleep, which fail at once.
+//! order it was asked. A sleepy end device hears what its parent holds for it when it polls,
+//! 7.68 s at most: what is for it goes out at once, as for any device, and reaches a device that
+//! polls more often, as a radiator valve does, within seconds. A device that does not pick an
+//! exchange up, as a sensor that sleeps longer, or does not answer, is silent: nothing more goes
+//! to it until it is heard from, and its exchanges wait, except the application's requests to a
+//! device that does not sleep, which fail at once.
 
 const std = @import("std");
 const Context = @import("Context.zig");
@@ -21,9 +22,6 @@ const E = std.posix.E;
 
 pub const never = std.math.maxInt(u64);
 
-/// How long a device that sleeps stays awake after it is heard from, as far as libskep counts on,
-/// in milliseconds.
-pub const awake_time = 10 * 1000;
 /// How long an answer may take once the frame is delivered, in milliseconds.
 pub const answer_time = 10 * 1000;
 /// How long a frame for a device that is not delivered may take, in milliseconds: the parent of
@@ -219,14 +217,12 @@ pub fn add(ctx: *Context, exchange: Exchange) error{ OutOfMemory }!void {
   try ctx.exchanges.list.append(ctx.gpa, e);
 }
 
-/// Whether a device can be sent something now.
+/// Whether a device can be sent something now: unless it is silent, a sleepy one too, whose
+/// parent holds the frame for its next poll.
 fn canHear(ctx: *const Context, d: *const State.Device) bool {
   if (d.nwk == null) return false;
   const presence = ctx.exchanges.presence.get(d.ieee) orelse Presence{};
-  if (presence.silent) return false;
-  if (!d.sleepy()) return true;
-  const heard_at = presence.heard_at orelse return false;
-  return ctx.now < heard_at +| awake_time;
+  return !presence.silent;
 }
 
 /// Hands the driver the next frame a device can hear. Returns its tag, or null if there is none.
