@@ -199,7 +199,14 @@ pub fn writeAttributes(
     }
     var reading: c.struct_skep_reading = undefined;
     if (c.skep_event_get_reading(e, i, &reading) == 0) {
-      try describe.readingMembers(j, reading.name, reading.unit, reading.value);
+      const named = describe.valueName(
+        p,
+        c.skep_event_get_device(e),
+        c.skep_event_get_endpoint(e),
+        reading.name,
+        reading.value,
+      );
+      try describe.readingMembers(j, reading.name, reading.unit, reading.value, named);
     }
     try j.endObject();
   }

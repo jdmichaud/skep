@@ -549,8 +549,10 @@ themselves.
   `skep_device_get_reading_values()` lists the names of a reading's
   values, which clients show and take. Booleans stay 1 and 0, as `on`
   does.
-  - skep-protocol gives a named value's name with its number, and takes
-    either; D-Bus gives the name. Not done yet.
+  - skep-protocol gives a named value's name with its number
+    (`value_name`), and a reading's names (`values`), and `set` takes a
+    name or a number; D-Bus gives the name, a string where other readings
+    are doubles.
 - A reading can be made of some bits of its attribute: `heating` is 1
   while ThermostatRunningState says the thermostat heats.
 - Readings whose attribute the ZCL lets clients write, such as a

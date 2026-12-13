@@ -860,6 +860,64 @@ test "a device joins, is described and set, gets a name, and is removed" {
   try expectContains(bench.received(&buffer), "{\"id\":8,\"error\":{\"code\":\"ENODEV\"");
 }
 
+/// A thermostat's attributes, in a constant: a list made in a test would not outlive it.
+const thermostat_attributes = [_]TestBench.libskep_internal.sim.Attribute{
+  .{ .cluster = 0x0201, .id = 0x0000, .value = .signed(0x29, 2360) },
+  .{ .cluster = 0x0201, .id = 0x0012, .value = .signed(0x29, 1900) },
+  .{ .cluster = 0x0201, .id = 0x001c, .value = .unsigned(0x30, 4) },
+};
+
+test "a thermostat's mode is told and set by its names" {
+  const sim = TestBench.libskep_internal.sim;
+  var devices = [_]sim.Device{.{
+    .ieee = 0x6083dafffe239bc2,
+    .nwk = 0x647f,
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0201 },
+    .output_clusters = &.{},
+    .attributes = &thermostat_attributes,
+  }};
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var buffer: [16384]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  bench.pump();
+  bench.sim().device(.{ .ieee = 0x6083dafffe239bc2, .nwk = 0x647f, .kind = .joined });
+  for (0..12) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+
+  // Read once it was set up: its mode, 4, by its name.
+  bench.ask(
+    "{\"id\": 2, \"method\": \"device\", \"params\": {\"device\": \"6083dafffe239bc2\"}}\n",
+  );
+  var got = bench.received(&buffer);
+  try expectContains(got, "\"values\":[\"off\",\"auto\",\"cool\",\"heat\"");
+  try expectContains(
+    got,
+    "\"reading\":\"mode\",\"scaled\":4,\"unit\":\"\",\"value_name\":\"heat\"",
+  );
+
+  // Set by a name; a name it does not have is refused with those it has.
+  bench.ask(
+    "{\"id\": 3, \"method\": \"set\", \"params\": {\"device\": \"6083dafffe239bc2\", \"reading\": \"mode\", \"value\": \"auto\"}}\n",
+  );
+  bench.ask(
+    "{\"id\": 4, \"method\": \"set\", \"params\": {\"device\": \"6083dafffe239bc2\", \"reading\": \"mode\", \"value\": \"warm\"}}\n",
+  );
+  for (0..4) |_| {
+    bench.pump();
+  }
+  got = bench.received(&buffer);
+  try expectContains(got, "{\"id\":3,\"result\":{\"status\":0}}");
+  try expectContains(got, "{\"id\":4,\"error\":{\"code\":\"ERANGE\"");
+  try expectContains(got, "\"range\":{\"reading\":\"mode\",\"values\":[\"off\",\"auto\"");
+  const sent = bench.sim().sent[bench.sim().sent_len - 1];
+  try testing.expectEqualSlices(u8, &.{ 0x1c, 0x00, 0x30, 0x01 }, sent.bytes()[3..]);
+}
+
 test "settings skepd cannot make are refused" {
   var bench: TestBench = undefined;
   try bench.init();

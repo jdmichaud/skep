@@ -11,6 +11,7 @@ const c = @import("skep_h");
 const dbus = @import("dbus");
 const libskep = @import("libskep.zig");
 const Protocol = @import("protocol.zig");
+const describe = @import("describe.zig");
 const Readings = @import("Readings.zig");
 
 const Published = @This();
@@ -156,8 +157,9 @@ fn isText(s: []const u8) bool {
   return std.unicode.utf8ValidateSlice(s) and std.mem.indexOfScalar(u8, s, 0) == null;
 }
 
-/// The last value of each reading of a device, by name, in its unit: of the first endpoint
-/// with it, as skep-protocol names readings. Those with no value yet are left out.
+/// The last value of each reading of a device, by name, in its unit, or its value's name for a
+/// reading whose values are names: of the first endpoint with it, as skep-protocol names
+/// readings. Those with no value yet are left out.
 fn readingsOf(protocol: *Protocol, a: std.mem.Allocator, ieee: u64) error{
   OutOfMemory,
 }!dbus.Value {
@@ -181,7 +183,17 @@ fn readingsOf(protocol: *Protocol, a: std.mem.Allocator, ieee: u64) error{
       }) orelse continue;
       if (!std.math.isFinite(last.scaled)) continue;
       const value = try a.create(dbus.Value);
-      value.* = .{ .double = last.scaled };
+      // The name of a named reading's value, such as a thermostat's mode: "heat" rather than 4.
+      value.* = if (describe.valueName(
+        protocol,
+        ieee,
+        source.endpoint,
+        source.name,
+        last.scaled,
+      )) |n|
+        .{ .string = n }
+      else
+        .{ .double = last.scaled };
       try entries.append(a, .{ .key = .{ .string = name }, .value = .{ .variant = value } });
     }
   }
@@ -332,4 +344,46 @@ test "every device is published, and nothing else" {
       published.bus.get(pathOf(&path, ieee), device_interface, "Address").?.string,
     );
   }
+}
+
+/// A thermostat's attributes, in a constant: a list made in a test would not outlive it.
+const thermostat_attributes = [_]TestBench.libskep_internal.sim.Attribute{
+  .{ .cluster = 0x0201, .id = 0x0000, .value = .signed(0x29, 2360) },
+  .{ .cluster = 0x0201, .id = 0x001c, .value = .unsigned(0x30, 4) },
+};
+
+test "a named reading is published by its value's name" {
+  const sim = TestBench.libskep_internal.sim;
+  const ieee = 0x6083dafffe239bc2;
+  var devices = [_]sim.Device{.{
+    .ieee = ieee,
+    .nwk = 0x647f,
+    .model = "valve",
+    .input_clusters = &.{ 0x0000, 0x0201 },
+    .output_clusters = &.{},
+    .attributes = &thermostat_attributes,
+  }};
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var published: Published = try .init(testing.allocator, "unix:path=/nonexistent/bus");
+  defer published.deinit();
+  bench.published = &published;
+  var buffer: [16384]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  bench.sim().device(.{ .ieee = ieee, .nwk = 0x647f, .kind = .joined });
+  for (0..12) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+  var path: [root.len + 32]u8 = undefined;
+  const readings = published.bus.get(pathOf(&path, ieee), device_interface, "Readings").?;
+  var mode: ?[]const u8 = null;
+  for (readings.dict.entries) |entry| {
+    if (std.mem.eql(u8, entry.key.string, "mode")) {
+      mode = entry.value.variant.string;
+    }
+  }
+  try testing.expectEqualStrings("heat", mode.?);
+  try testing.expectEqual(23.6, readingOf(&published, ieee, "temperature"));
 }

@@ -19,6 +19,9 @@ publishes the section of each released version as its release notes.
   open window detection, child lock, frost protection, valve opening and
   closing, temperature accuracy, smart temperature control, boost and
   timer modes, as readings, set with `skep set`.
+- skep-protocol gives the names of readings' values, such as a
+  thermostat's mode, `heat` (`value_name`, `values`), and `set` takes
+  them; on D-Bus, such a reading's value is its name, a string.
 - libskep: readings whose values are names, such as a thermostat's mode,
   listed by `skep_device_get_reading_values()`; readings made of some
   bits of their attribute; and readings set by writing their attribute,

@@ -197,9 +197,25 @@ pub fn readingsMember(p: *Protocol, j: *Stringify, a: std.mem.Allocator, device:
       .cluster = source.cluster,
       .attribute = source.attribute,
     };
+    var names: [max_value_names]c.struct_skep_reading_value = undefined;
+    const named = valueNames(p, device, source.endpoint, source.name, &names);
+    if (named.len > 0) {
+      try j.objectField("values");
+      try j.beginArray();
+      for (named) |v| {
+        try j.write(std.mem.span(v.name));
+      }
+      try j.endArray();
+    }
     if (p.readings.get(key)) |last| {
       try values.write(j, p.gpa, last.value);
-      try readingMembers(j, source.name, source.unit, last.scaled);
+      try readingMembers(
+        j,
+        source.name,
+        source.unit,
+        last.scaled,
+        valueName(p, device, source.endpoint, source.name, last.scaled),
+      );
       var buffer: [32]u8 = undefined;
       try j.objectField("time");
       try j.write(time.format(&buffer, last.time));
@@ -214,12 +230,14 @@ pub fn readingsMember(p: *Protocol, j: *Stringify, a: std.mem.Allocator, device:
   try j.endArray();
 }
 
-/// The members of an attribute's reading: its name, its value in its unit, and its unit.
+/// The members of an attribute's reading: its name, its value in its unit, and its unit; and the
+/// value's name, for a reading whose values are names.
 pub fn readingMembers(
   j: *Stringify,
   name: [*c]const u8,
   unit: [*c]const u8,
   scaled: f64,
+  value_name: ?[]const u8,
 ) !void {
   try j.objectField("reading");
   try j.write(std.mem.span(name));
@@ -231,4 +249,48 @@ pub fn readingMembers(
   }
   try j.objectField("unit");
   try j.write(std.mem.span(unit));
+  if (value_name) |n| {
+    try j.objectField("value_name");
+    try j.write(n);
+  }
+}
+
+/// The most names a reading's values have.
+pub const max_value_names = 32;
+
+/// The names of a reading's values, in `buffer`: none for a reading whose values are numbers.
+pub fn valueNames(
+  p: *const Protocol,
+  device: u64,
+  endpoint: u8,
+  reading: [*c]const u8,
+  buffer: *[max_value_names]c.struct_skep_reading_value,
+) []const c.struct_skep_reading_value {
+  var count: usize = 0;
+  const r = c.skep_device_get_reading_values(
+    p.ctx,
+    device,
+    endpoint,
+    reading,
+    buffer,
+    buffer.len,
+    &count,
+  );
+  if (r != 0) return &.{};
+  return buffer[0..@min(count, buffer.len)];
+}
+
+/// The name of a reading's value, if its values are names: a thermostat's mode, "heat".
+pub fn valueName(
+  p: *const Protocol,
+  device: u64,
+  endpoint: u8,
+  reading: [*c]const u8,
+  value: f64,
+) ?[]const u8 {
+  var buffer: [max_value_names]c.struct_skep_reading_value = undefined;
+  for (valueNames(p, device, endpoint, reading, &buffer)) |v| {
+    if (v.value == value) return std.mem.span(v.name);
+  }
+  return null;
 }

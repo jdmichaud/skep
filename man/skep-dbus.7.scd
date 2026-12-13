@@ -46,8 +46,10 @@ The properties of *zigbee.Skep1.Device*, which are read-only:
 *Readings* (a{sv})
 	The last value of each reading the device reported or was read for, by
 	the reading's name, such as "temperature", as a double in the reading's
-	unit: °C for a temperature, 1 or 0 for "on". skep-protocol(7) lists the
-	readings and their units under READINGS. A reading is of the device's
+	unit: °C for a temperature, 1 or 0 for "on"; or as a string, the
+	value's name, for a reading whose values are names, such as a
+	thermostat's "mode", "heat". skep-protocol(7) lists the readings and
+	their units under READINGS. A reading is of the device's
 	first endpoint with it, as *skep get* gives it, and is left out until it
 	has a value: a sleepy device's, after skepd starts, until it reports or
 	wakes up. All are left out while the network is down, as when the dongle

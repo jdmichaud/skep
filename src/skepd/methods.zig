@@ -467,20 +467,23 @@ pub fn set(
       return p.fail("EINVAL", "value: a colour, as #rrggbb", .{});
     break :set c.skep_set_color(p.ctx, &setting, rgb, deadline, &req);
   } else set: {
+    const name = try a.dupeSentinel(u8, reading, 0);
     const number: f64 = switch (given) {
       .integer => |i| @floatFromInt(i),
       .float => |f| f,
       .bool => |b| if (b) 1 else 0,
-      else => return p.fail("EINVAL", "value: a number", .{}),
+      // One of the names of a named reading's values.
+      .string => |s| named: {
+        var buffer: [describe.max_value_names]c.struct_skep_reading_value = undefined;
+        for (describe.valueNames(p, setting.device, setting.endpoint, name, &buffer)) |v| {
+          if (std.mem.eql(u8, std.mem.span(v.name), s)) break :named v.value;
+        }
+        const json = try rangeOf(p, a, setting.device, setting.endpoint, reading);
+        return p.failWith("ERANGE", "range", json, "{s} has no value {s}", .{ reading, s });
+      },
+      else => return p.fail("EINVAL", "value: a number, or a name", .{}),
     };
-    break :set c.skep_set_reading(
-      p.ctx,
-      &setting,
-      try a.dupeSentinel(u8, reading, 0),
-      number,
-      deadline,
-      &req,
-    );
+    break :set c.skep_set_reading(p.ctx, &setting, name, number, deadline, &req);
   };
   if (libskep.is(r, .NOENT)) {
     return p.fail("ENOENT", "no {s} on endpoint {d}", .{ reading, setting.endpoint });
@@ -548,7 +551,7 @@ pub fn endpointWith(
 }
 
 /// The values a settable reading takes, as the "range" of an error: {"reading", "min", "max",
-/// "unit"}.
+/// "unit"}, or {"reading", "values"} for one whose values are names.
 pub fn rangeOf(
   p: *Protocol,
   a: std.mem.Allocator,
@@ -563,6 +566,17 @@ pub fn rangeOf(
   try j.write(name);
   for (try sourcesOf(p, a, ieee)) |source| {
     if (source.endpoint != endpoint or !std.mem.eql(u8, std.mem.span(source.name), name)) continue;
+    var buffer: [describe.max_value_names]c.struct_skep_reading_value = undefined;
+    const named = describe.valueNames(p, ieee, endpoint, source.name, &buffer);
+    if (named.len > 0) {
+      try j.objectField("values");
+      try j.beginArray();
+      for (named) |v| {
+        try j.write(std.mem.span(v.name));
+      }
+      try j.endArray();
+      break;
+    }
     try j.objectField("min");
     try j.write(source.min);
     try j.objectField("max");

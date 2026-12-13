@@ -266,7 +266,13 @@ fn answer(p: *Protocol, m: *Protocol.Message, group: *const Group) !void {
     });
     if (slot.outcome == .read and last != null) {
       try values.write(j, p.gpa, last.?.value);
-      try describe.readingMembers(j, source.name, source.unit, last.?.scaled);
+      try describe.readingMembers(
+        j,
+        source.name,
+        source.unit,
+        last.?.scaled,
+        describe.valueName(p, group.device, source.endpoint, source.name, last.?.scaled),
+      );
       var buffer: [32]u8 = undefined;
       try j.objectField("time");
       try j.write(time.format(&buffer, last.?.time));
