@@ -14,24 +14,25 @@ are done with the owner's word.
 
 ## 1. On the valve: writes that change nothing
 
-- [ ] Set the weekly schedule to the one it has (in `hardware.md`):
+- [x] (2026-12-13) Set the weekly schedule to the one it has (in `hardware.md`):
       Monday to Friday, then Saturday and Sunday. Expect success, the
       days sent back by the valve, and `skep schedule` showing them from
       libskep's state, also after skepd restarts.
-- [ ] Write each of Sonoff's settings to its current value: child lock,
+- [x] (2026-12-13) Write each of Sonoff's settings to its current value: child lock,
       open window detection, frost protection, valve opening and closing
       degrees, temperature accuracy, smart temperature control,
       temperature sensor, temperature calibration.
 
 ## 2. On the valve: writes that are undone
 
-- [ ] Each setting above to another value, read back, then restored:
+- [x] (2026-12-13) Each setting above to another value, read back, then restored:
       child lock on/off, open window on/off, frost protection 8 then
       7 °C, opening degree 90 then 100 %, closing degree 90 then 100 %,
       accuracy -0.8 then -1 °C, calibration 0.5 then 0 °C.
-- [ ] One day of the schedule (the away days if it takes them, else
-      Sunday) to another program, then restored.
-- [ ] The heating setpoint to 19.5 °C then 19 °C.
+- [x] (2026-12-13) One day of the schedule (the away days if it takes
+      them, else Sunday) to another program, then restored. Sunday; the
+      away days are acknowledged but not sent back.
+- [x] (2026-12-13) The heating setpoint to 19.5 °C then 19 °C.
 
 ## 3. On the valve: with the owner's word
 
@@ -52,6 +53,11 @@ are done with the owner's word.
       0x81".
 - [ ] Readings that are yes or no (`heating`, `open_window`,
       `child_lock`, `smart_temperature_control`) are shown as `on` is.
+- [ ] `skep schedule` leaves out the transitions a thermostat repeats to
+      fill its six.
+- [ ] A set of the away days that the TRVZB acknowledges without sending
+      it back is kept by libskep as learnt, though the valve likely
+      ignored it: decide whether a model can say which days it has.
 - [ ] That a thermostat cannot be asked its schedule is kept across
       skepd restarts, or known from its device entry, so that the first
       `schedule` does not ask in vain.

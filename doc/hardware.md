@@ -319,6 +319,19 @@ What is inside it, from its firmware, is in `trvzb.md`.
   within seconds: a read took 1 s, a write 0.2 s. Held until it was
   heard from, as libskep did at first, they waited for its next report,
   which comes when its temperature moves: 8 and over 10 minutes.
+- Set Weekly Schedule (2026-12-13): it took its own schedule back, five
+  transitions for Monday to Friday and three for the weekend, in 1.5 s
+  and 0.3 s, and sent each day back a second apart, Monday first, as a
+  Get Weekly Schedule Response of six transitions, the last one repeated
+  to fill them. A day changed (three transitions, one at 12:30 and
+  17.5 °C) and set back did the same. A set of the away days (bit 7) is
+  acknowledged with success, and not sent back: likely ignored.
+- Its settings written and read back (2026-12-13), each to another
+  value then to its own: child lock, open window detection, frost
+  protection (8 °C), valve opening and closing degrees (90 %),
+  temperature accuracy (-0.8 °C), temperature calibration (0.5 °C),
+  heating setpoint (19.5 °C). Smart temperature control and the
+  temperature sensor's source were written to their own values only.
 - zigbee-herdsman-converters answers its reads of the Time cluster with
   seconds since 1970 (`customTimeResponse("1970_UTC")`), not the ZCL's
   2000, and sets its weekly schedule with up to 6 transitions a day, the
