@@ -3,8 +3,10 @@
 //! others, electrical measurements among them, are scaled by factors the device gives, which its
 //! entry in devices.zig says, corrected where the device gives them wrong.
 //!
-//! Some readings can be set, a light's level or colour temperature among them: by a command of
-//! their cluster, with the value scaled back.
+//! Some readings can be set: by a command of their cluster, with the value scaled back, as a
+//! light's level or colour temperature is, or by writing their attribute, as a thermostat's
+//! setpoint is. Some readings are names rather than numbers, a thermostat's mode, and some are bits
+//! of their attribute, whether a thermostat heats.
 
 const std = @import("std");
 const zcl = @import("zcl.zig");
@@ -21,8 +23,20 @@ pub const Definition = struct {
   /// Whether the value is this divisor divided by the attribute's instead: a colour temperature
   /// in kelvins, from mireds.
   inverse: bool = false,
+  /// The bits of the attribute the reading is made of: 1 while any of them is set, 0 otherwise;
+  /// 0 for the whole attribute.
+  mask: u64 = 0,
+  /// The names of the reading's values, for one whose values are names rather than numbers: its
+  /// value is then the attribute's.
+  values: []const Named = &.{},
   /// How it is set, if it can be.
   set: ?Set = null,
+};
+
+/// A value of a reading whose values are names, such as a thermostat's mode.
+pub const Named = struct {
+  value: i64,
+  name: [:0]const u8,
 };
 
 /// How a reading is set: by a command of its cluster.
@@ -41,6 +55,16 @@ pub const Set = union(enum) {
     /// itself takes, if it says: a light's own colour temperatures. Its interview reads them.
     bounds: ?[2]u16 = null,
   },
+  /// Write Attributes, with a value of the attribute's type: one from `min` to `max`, as the ZCL
+  /// lets the attribute take, within the device's own limits if `bounds` names the attributes
+  /// that hold them (a thermostat's setpoint limits); one of the names of a named reading; 1 or 0
+  /// for bits, which sets them all or none.
+  write: struct {
+    type: u8,
+    min: i64 = 0,
+    max: i64 = 0,
+    bounds: ?[2]u16 = null,
+  },
 };
 
 /// The attributes that bound a reading's values on a device, if any.
@@ -48,25 +72,38 @@ pub fn boundsOf(definition: *const Definition) ?[2]u16 {
   const set = definition.set orelse return null;
   return switch (set) {
     .move => |m| m.bounds,
+    .write => |w| w.bounds,
+    .on_off => null,
+  };
+}
+
+/// The values a settable reading's attribute takes, if a range says them.
+fn attributeRange(set: Set) ?[2]i64 {
+  return switch (set) {
+    .move => |m| .{ 0, @intCast(m.max) },
+    .write => |w| .{ w.min, w.max },
     .on_off => null,
   };
 }
 
 /// The device's own limits of a reading's attribute, from the values of its bounds' attributes:
 /// none unless both are known and make a range the reading can take.
-pub fn deviceLimits(definition: *const Definition, least: ?u64, greatest: ?u64) ?[2]u64 {
+pub fn deviceLimits(definition: *const Definition, least: ?i64, greatest: ?i64) ?[2]i64 {
   const set = definition.set orelse return null;
-  const max = switch (set) {
-    .move => |m| m.max,
-    .on_off => return null,
-  };
+  const span = attributeRange(set) orelse return null;
   const l = least orelse return null;
   const g = greatest orelse return null;
-  if (l > g or g > max) return null;
+  if (l > g or l < span[0] or g > span[1]) return null;
   // A reading that is a divisor divided by the attribute has no value for 0.
   if (definition.inverse and l == 0) return null;
   return .{ l, g };
 }
+
+/// What sets a reading: a command of its cluster, or a write of its attribute.
+pub const Action = union(enum) {
+  command: Command,
+  write: struct { attribute: u16, value: zcl.Value },
+};
 
 /// A command that sets a reading, and its arguments.
 pub const Command = struct {
@@ -97,6 +134,13 @@ pub const CSource = extern struct {
   unit: [*:0]const u8,
   min: f64 = 0,
   max: f64 = 0,
+  reserved: [2]u64 = @splat(0),
+};
+
+/// `struct skep_reading_value`.
+pub const CValue = extern struct {
+  value: f64,
+  name: [*:0]const u8,
   reserved: [2]u64 = @splat(0),
 };
 
@@ -256,10 +300,19 @@ pub fn standardOf(cluster: u16, attribute: u16) ?*const Definition {
 /// the ZCL reserves for "invalid", such as 0x8000 for a 16-bit signed measurement.
 pub fn read(definition: *const Definition, value: zcl.Value) ?Reading {
   const kind = zcl.kindOf(value.type) orelse return null;
+  if (definition.mask != 0) {
+    if (kind != .unsigned) return null;
+    return .{
+      .name = definition.name.ptr,
+      .unit = definition.unit.ptr,
+      .value = if (value.v.u & definition.mask != 0) 1 else 0,
+    };
+  }
   const raw: f64 = switch (kind) {
     .unsigned => |size| blk: {
-      // All ones: invalid, except for booleans.
+      // All ones: invalid, except for booleans and bitmaps, which have no invalid value.
       if (value.type != zcl.Type.boolean and
+        !isBitmap(value.type) and
         size < 8 and
         value.v.u == (@as(u64, 1) << @intCast(@as(u7, size) * 8)) - 1) {
         return null;
@@ -282,6 +335,19 @@ pub fn read(definition: *const Definition, value: zcl.Value) ?Reading {
   };
 }
 
+/// Whether `t` is one of the bitmaps, 8 to 64 bits.
+fn isBitmap(t: u8) bool {
+  return t >= zcl.Type.bitmap8 and t <= zcl.Type.bitmap8 + 7;
+}
+
+/// The name of a named reading's value, if it is one of its names.
+pub fn nameOf(definition: *const Definition, value: f64) ?[:0]const u8 {
+  for (definition.values) |v| {
+    if (@as(f64, @floatFromInt(v.value)) == value) return v.name;
+  }
+  return null;
+}
+
 /// The longest transition a setting takes, in seconds: 0xfffe tenths, SKEP_MAX_TRANSITION.
 pub const max_transition = 6553.4;
 
@@ -291,34 +357,64 @@ pub const SettingError = error{ OutOfRange, Invalid };
 
 /// The values a settable reading takes, in its unit, within `limits` of the attribute's own if the
 /// device has some, such as a light's range of colour temperatures.
-pub fn range(definition: *const Definition, limits: ?[2]u64) [2]f64 {
+pub fn range(definition: *const Definition, limits: ?[2]i64) [2]f64 {
   const set = definition.set orelse return .{ 0, 0 };
-  switch (set) {
-    .on_off => return .{ 0, 1 },
-    .move => |m| {
-      const raw: [2]f64 = if (limits) |l|
-        .{ @floatFromInt(l[0]), @floatFromInt(l[1]) }
-      else
-        .{ if (definition.inverse) 1 else 0, @floatFromInt(m.max) };
-      if (definition.inverse) return .{ definition.divisor / raw[1], definition.divisor / raw[0] };
-      return .{ raw[0] / definition.divisor, raw[1] / definition.divisor };
-    },
+  if (set == .on_off or definition.mask != 0) return .{ 0, 1 };
+  if (definition.values.len > 0) {
+    var least: i64 = std.math.maxInt(i64);
+    var greatest: i64 = std.math.minInt(i64);
+    for (definition.values) |v| {
+      least = @min(least, v.value);
+      greatest = @max(greatest, v.value);
+    }
+    return .{ @floatFromInt(least), @floatFromInt(greatest) };
   }
+  const span = attributeRange(set).?;
+  const raw: [2]f64 = if (limits) |l|
+    .{ @floatFromInt(l[0]), @floatFromInt(l[1]) }
+  else
+    .{ if (definition.inverse) 1 else @floatFromInt(span[0]), @floatFromInt(span[1]) };
+  if (definition.inverse) return .{ definition.divisor / raw[1], definition.divisor / raw[0] };
+  return .{ raw[0] / definition.divisor, raw[1] / definition.divisor };
 }
 
-/// The command that sets a reading to a value in its unit, over a transition in seconds where it
-/// takes one, within `limits` of the attribute's own if the device has some.
+/// What sets a reading to a value in its unit, over a transition in seconds where it takes one,
+/// within `limits` of the attribute's own if the device has some.
 pub fn setting(
   definition: *const Definition,
   value: f64,
   transition: f64,
-  limits: ?[2]u64,
-) SettingError!Command {
+  limits: ?[2]i64,
+) SettingError!Action {
   const set = definition.set orelse return error.Invalid;
   if (!std.math.isFinite(value)) return error.Invalid;
   switch (set) {
     .on_off => return .{
-      .id = if (value != 0) zcl.ClusterCommand.on_off.on else zcl.ClusterCommand.on_off.off,
+      .command = .{
+        .id = if (value != 0) zcl.ClusterCommand.on_off.on else zcl.ClusterCommand.on_off.off,
+      },
+    },
+    .write => |w| {
+      // A write takes no time: a transition is only checked, as for any setting.
+      _ = try transitionOf(transition);
+      const raw: i64 = if (definition.values.len > 0) for (definition.values) |v| {
+        if (@as(f64, @floatFromInt(v.value)) == value) break v.value;
+      } else return error.OutOfRange else if (definition.mask != 0) blk: {
+        if (value != 0 and value != 1) return error.OutOfRange;
+        break :blk if (value == 1) @intCast(definition.mask) else 0;
+      } else blk: {
+        const l = limits orelse [2]i64{ w.min, w.max };
+        const r = @round(value * definition.divisor);
+        if (!(r >= @as(f64, @floatFromInt(l[0])) and r <= @as(f64, @floatFromInt(l[1])))) {
+          return error.OutOfRange;
+        }
+        break :blk @intFromFloat(r);
+      };
+      const v: zcl.Value = switch (zcl.kindOf(w.type).?) {
+        .signed => .signed(w.type, raw),
+        else => .unsigned(w.type, @intCast(raw)),
+      };
+      return .{ .write = .{ .attribute = definition.attribute, .value = v } };
     },
     .move => |m| {
       const tenths = try transitionOf(transition);
@@ -338,7 +434,7 @@ pub fn setting(
         c.add(.unsigned(zcl.Type.enum8, 0));
       }
       c.add(.unsigned(zcl.Type.uint16, tenths));
-      return c;
+      return .{ .command = c };
     },
   }
 }
@@ -420,27 +516,35 @@ fn expectArguments(command: Command, id: u8, arguments: []const u64) !void {
 test "readings are set by their clusters' commands, scaled back" {
   const level = standardOf(0x0008, 0x0000).?;
   // 50 %, over 1 s: Move to Level with On/Off.
-  try expectArguments(try setting(level, 50, 1, null), 0x04, &.{ 127, 10 });
+  try expectArguments((try setting(level, 50, 1, null)).command, 0x04, &.{ 127, 10 });
   try testing.expectError(error.OutOfRange, setting(level, 101, 0, null));
   try testing.expectError(error.OutOfRange, setting(level, -1, 0, null));
   try testing.expectError(error.Invalid, setting(level, 50, -1, null));
   try testing.expectError(error.Invalid, setting(level, std.math.nan(f64), 0, null));
   // 2700 K: 370 mireds.
-  try expectArguments(try setting(standardOf(0x0300, 0x0007).?, 2700, 0, null), 0x0a, &.{ 370, 0 });
+  try expectArguments(
+    (try setting(standardOf(0x0300, 0x0007).?, 2700, 0, null)).command,
+    0x0a,
+    &.{ 370, 0 },
+  );
   try testing.expectError(error.OutOfRange, setting(standardOf(0x0300, 0x0007).?, 0, 0, null));
   // 180°, the shortest way round.
   try expectArguments(
-    try setting(standardOf(0x0300, 0x0000).?, 180, 0, null),
+    (try setting(standardOf(0x0300, 0x0000).?, 180, 0, null)).command,
     0x00,
     &.{ 127, 0, 0 },
   );
   const on = standardOf(0x0006, 0x0000).?;
-  try expectArguments(try setting(on, 1, 0, null), 0x01, &.{});
-  try expectArguments(try setting(on, 0, 0, null), 0x00, &.{});
+  try expectArguments((try setting(on, 1, 0, null)).command, 0x01, &.{});
+  try expectArguments((try setting(on, 0, 0, null)).command, 0x00, &.{});
   // A light's own range: 142 to 454 mireds, 2203 to 7042 K.
   const color_temperature = standardOf(0x0300, 0x0007).?;
   try testing.expectError(error.OutOfRange, setting(color_temperature, 1000, 0, .{ 142, 454 }));
-  try expectArguments(try setting(color_temperature, 2700, 0, .{ 142, 454 }), 0x0a, &.{ 370, 0 });
+  try expectArguments(
+    (try setting(color_temperature, 2700, 0, .{ 142, 454 })).command,
+    0x0a,
+    &.{ 370, 0 },
+  );
   const kelvins = range(color_temperature, .{ 142, 454 });
   try testing.expectApproxEqAbs(2202.6, kelvins[0], 0.1);
   try testing.expectApproxEqAbs(7042.3, kelvins[1], 0.1);
@@ -471,7 +575,7 @@ test "a reading's limits are a device's bounds when they make a range" {
     },
     boundsOf(temperature).?,
   );
-  try testing.expectEqual([2]u64{ 142, 454 }, deviceLimits(temperature, 142, 454).?);
+  try testing.expectEqual([2]i64{ 142, 454 }, deviceLimits(temperature, 142, 454).?);
   try testing.expectEqual(null, deviceLimits(temperature, 142, null));
   try testing.expectEqual(null, deviceLimits(temperature, 454, 142));
   // 0 mireds is no temperature; above the attribute's greatest is none either.
@@ -479,4 +583,78 @@ test "a reading's limits are a device's bounds when they make a range" {
   try testing.expectEqual(null, deviceLimits(temperature, 142, 0xffff));
   const level = standardOf(zcl.Cluster.level_control, 0x0000).?;
   try testing.expectEqual(null, boundsOf(level));
+}
+
+test "named readings, bits, and readings set by writing their attribute" {
+  // A setpoint in hundredths of a degree, within the device's limits if it has some.
+  const setpoint: Definition = .{
+    .cluster = 0x0201,
+    .attribute = 0x0012,
+    .name = "heating_setpoint",
+    .unit = "°C",
+    .divisor = 100,
+    .set = .{
+      .write = .{
+        .type = zcl.Type.int16,
+        .min = -27315,
+        .max = 32767,
+        .bounds = .{ 0x0015, 0x0016 },
+      },
+    },
+  };
+  const written = (try setting(&setpoint, 19.5, 0, null)).write;
+  try testing.expectEqual(0x0012, written.attribute);
+  try testing.expectEqual(zcl.Type.int16, written.value.type);
+  try testing.expectEqual(1950, written.value.v.i);
+  try testing.expectEqual(-500, (try setting(&setpoint, -5, 0, null)).write.value.v.i);
+  try testing.expectError(error.OutOfRange, setting(&setpoint, 3, 0, .{ 400, 3500 }));
+  try testing.expectError(error.Invalid, setting(&setpoint, 20, -1, null));
+  try testing.expectEqual(.{ 4, 35 }, range(&setpoint, .{ 400, 3500 }));
+  try testing.expectEqual([2]i64{ -100, 3500 }, deviceLimits(&setpoint, -100, 3500).?);
+  try testing.expectEqual(null, deviceLimits(&setpoint, -30000, 3500));
+
+  // A mode, by its names' values only.
+  const mode: Definition = .{
+    .cluster = 0x0201,
+    .attribute = 0x001c,
+    .name = "mode",
+    .unit = "",
+    .values = &.{
+      .{ .value = 0, .name = "off" },
+      .{ .value = 1, .name = "auto" },
+      .{ .value = 4, .name = "heat" },
+    },
+    .set = .{ .write = .{ .type = zcl.Type.enum8 } },
+  };
+  try testing.expectEqual(4, read(&mode, .unsigned(zcl.Type.enum8, 4)).?.value);
+  try testing.expectEqualStrings("heat", nameOf(&mode, 4).?);
+  try testing.expectEqual(null, nameOf(&mode, 2));
+  try testing.expectEqual(1, (try setting(&mode, 1, 0, null)).write.value.v.u);
+  try testing.expectError(error.OutOfRange, setting(&mode, 2, 0, null));
+  try testing.expectEqual(.{ 0, 4 }, range(&mode, null));
+
+  // Bits of a bitmap: 1 while any is set; set all or none.
+  const heating: Definition = .{
+    .cluster = 0x0201,
+    .attribute = 0x0029,
+    .name = "heating",
+    .unit = "",
+    .mask = 0x0009,
+  };
+  try testing.expectEqual(1, read(&heating, .unsigned(zcl.Type.bitmap16, 0x0008)).?.value);
+  try testing.expectEqual(0, read(&heating, .unsigned(zcl.Type.bitmap16, 0x0002)).?.value);
+  // A bitmap has no invalid value.
+  try testing.expectEqual(1, read(&heating, .unsigned(zcl.Type.bitmap16, 0xffff)).?.value);
+  const control: Definition = .{
+    .cluster = 0xfc11,
+    .attribute = 0x6017,
+    .name = "smart_temperature_control",
+    .unit = "",
+    .mask = 0x02,
+    .set = .{ .write = .{ .type = zcl.Type.bitmap8 } },
+  };
+  try testing.expectEqual(0x02, (try setting(&control, 1, 0, null)).write.value.v.u);
+  try testing.expectEqual(0, (try setting(&control, 0, 0, null)).write.value.v.u);
+  try testing.expectError(error.OutOfRange, setting(&control, 0.5, 0, null));
+  try testing.expectEqual(.{ 0, 1 }, range(&control, null));
 }

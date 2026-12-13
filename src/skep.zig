@@ -248,6 +248,35 @@ export fn skep_device_get_readings(
   return 0;
 }
 
+const ReadingValue = readings.CValue;
+
+export fn skep_device_get_reading_values(
+  ctx: *const Context,
+  ieee: u64,
+  endpoint: u8,
+  reading: [*:0]const u8,
+  values: ?[*]ReadingValue,
+  capacity: usize,
+  count: *usize,
+) c_int {
+  const d = switch (deviceOf(ctx, ieee)) {
+    .device => |d| d,
+    .err => |e| return e,
+  };
+  if (!interviewed(d)) return err(.AGAIN);
+  if (capacity > 0 and values == null) return err(.INVAL);
+  const e = for (d.endpoints) |*e| {
+    if (e.id == endpoint) break e;
+  } else return err(.NOENT);
+  const definition = Profile.of(d).definitionNamed(e, std.mem.span(reading)) orelse
+    return err(.NOENT);
+  for (definition.values[0..@min(capacity, definition.values.len)], 0..) |v, i| {
+    values.?[i] = .{ .value = @floatFromInt(v.value), .name = v.name.ptr };
+  }
+  count.* = definition.values.len;
+  return 0;
+}
+
 export fn skep_event_get_command(event: *const Event) u8 {
   return event.command;
 }
@@ -543,9 +572,19 @@ export fn skep_set_reading(
     return err(.NOENT);
   if (definition.set == null) return err(.OPNOTSUPP);
   const limits = limitsOf(e.device, e.endpoint.id, definition);
-  const command = readings.setting(definition, value, setting.transition, limits) catch |why|
+  const action = readings.setting(definition, value, setting.transition, limits) catch |why|
     return settingErr(why);
-  return sendSetting(ctx, setting, definition.cluster, command, deadline, request);
+  return switch (action) {
+    .command => |command| sendSetting(ctx, setting, definition.cluster, command, deadline, request),
+    .write => |w| requests.setting(
+      ctx,
+      &targetOf(setting, definition.cluster),
+      w.attribute,
+      w.value,
+      deadline,
+      request,
+    ),
+  };
 }
 
 export fn skep_set_color(
@@ -576,13 +615,24 @@ const color_control = zcl.Cluster.color_control;
 
 /// The device's own limits of a reading's attribute on an endpoint, from the bounds its
 /// interview read: a light's range of colour temperatures.
-fn limitsOf(d: *const State.Device, endpoint: u8, definition: *const readings.Definition) ?[2]u64 {
+fn limitsOf(d: *const State.Device, endpoint: u8, definition: *const readings.Definition) ?[2]i64 {
   const bounds = readings.boundsOf(definition) orelse return null;
   return readings.deviceLimits(
     definition,
     d.attribute(endpoint, definition.cluster, bounds[0]),
     d.attribute(endpoint, definition.cluster, bounds[1]),
   );
+}
+
+/// Where a setting of a reading of `cluster` goes.
+fn targetOf(setting: *const Setting, cluster: u16) requests.Target {
+  return .{
+    .device = setting.device,
+    .endpoint = setting.endpoint,
+    .cluster = cluster,
+    .manufacturer_code = 0,
+    .reserved = @splat(0),
+  };
 }
 
 const SettingEndpoint = struct {
@@ -615,16 +665,9 @@ fn sendSetting(
   deadline: u64,
   request: *u32,
 ) c_int {
-  const target: requests.Target = .{
-    .device = setting.device,
-    .endpoint = setting.endpoint,
-    .cluster = cluster,
-    .manufacturer_code = 0,
-    .reserved = @splat(0),
-  };
   return requests.command(
     ctx,
-    &target,
+    &targetOf(setting, cluster),
     command.id,
     command.arguments[0..command.count],
     deadline,

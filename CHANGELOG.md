@@ -7,6 +7,13 @@ publishes the section of each released version as its release notes.
 
 ## [Unreleased]
 
+### Added
+
+- libskep: readings whose values are names, such as a thermostat's mode,
+  listed by `skep_device_get_reading_values()`; readings made of some
+  bits of their attribute; and readings set by writing their attribute,
+  such as a thermostat's setpoint, with `skep_set_reading()`.
+
 ### Changed
 
 - skepd forgets the devices' last readings when the network goes down,

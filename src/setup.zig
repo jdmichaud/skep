@@ -151,15 +151,22 @@ fn queue(ctx: *Context, d: *State.Device) error{ OutOfMemory }!void {
 
 const attribute_manufacturer = zcl.AttributeId.basic.manufacturer_name;
 const attribute_model = zcl.AttributeId.basic.model_identifier;
-/// An attribute's value as an unsigned number: none for another type, or for all ones, the value
-/// the ZCL reserves for "invalid".
-fn unsignedOf(v: zcl.Value) ?u64 {
-  const size = switch (zcl.kindOf(v.type) orelse return null) {
-    .unsigned => |size| size,
+/// An attribute's value as an integer: none for another type, nor for the value the ZCL reserves
+/// for "invalid", all ones unsigned or the lowest signed.
+fn integerOf(v: zcl.Value) ?i64 {
+  switch (zcl.kindOf(v.type) orelse return null) {
+    .unsigned => |size| {
+      if (size >= 8) return null;
+      if (v.v.u == (@as(u64, 1) << @intCast(@as(u7, size) * 8)) - 1) return null;
+      return @intCast(v.v.u);
+    },
+    .signed => |size| {
+      if (size >= 8) return null;
+      if (v.v.i == -(@as(i64, 1) << @intCast(@as(u7, size) * 8 - 1))) return null;
+      return v.v.i;
+    },
     else => return null,
-  };
-  if (size < 8 and v.v.u == (@as(u64, 1) << @intCast(@as(u7, size) * 8)) - 1) return null;
-  return v.v.u;
+  }
 }
 
 /// A read of the attributes that bound one of the device's readings on an endpoint.
@@ -316,7 +323,7 @@ fn zclAnswer(ctx: *Context, d: *State.Device, frame: zcl.Frame) void {
         var it: zcl.ReadResponseIterator = .{ .bytes = frame.payload };
         while (it.next() catch null) |a| {
           if (a.status != zcl.Status.success) continue;
-          const value = unsignedOf(a.value) orelse continue;
+          const value = integerOf(a.value) orelse continue;
           d.setAttribute(ctx.gpa, .{
             .endpoint = r.endpoint,
             .cluster = r.cluster,

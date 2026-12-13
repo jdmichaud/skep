@@ -74,7 +74,7 @@ pub const Device = struct {
   }
 
   /// The value of an attribute its interview read, if it did.
-  pub fn attribute(d: *const Device, endpoint_id: u8, cluster: u16, id: u16) ?u64 {
+  pub fn attribute(d: *const Device, endpoint_id: u8, cluster: u16, id: u16) ?i64 {
     for (d.attributes) |a| {
       if (a.endpoint == endpoint_id and a.cluster == cluster and a.id == id) return a.value;
     }
@@ -126,7 +126,8 @@ pub const Attribute = struct {
   endpoint: u8,
   cluster: u16,
   id: u16,
-  value: u64,
+  /// Signed or unsigned, as the attribute's type is: a thermostat's limits are signed.
+  value: i64,
 };
 
 /// The most attributes libskep keeps of a device: two bounds on each of its endpoints, more than
@@ -688,7 +689,7 @@ const SkepDevice = struct {
     endpoint: u8,
     cluster: []const u8,
     id: []const u8,
-    value: u64,
+    value: i64,
   } = &.{},
   /// Before the attributes: a light's colour temperatures, its Physical Min and Max Mireds.
   color_temperature_range: ?struct { min: u16, max: u16 } = null,
@@ -1098,7 +1099,8 @@ test "no state libskep writes is longer than max_written_len" {
     .endpoint = 0xff,
     .cluster = 0xffff,
     .id = 0xffff,
-    .value = std.math.maxInt(u64),
+    // The longest number written.
+    .value = std.math.minInt(i64),
   });
   try s.devices.ensureTotalCapacity(gpa, max_devices);
   for (0..max_devices) |i| {

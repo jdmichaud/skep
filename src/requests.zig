@@ -12,7 +12,17 @@ const setup = @import("setup.zig");
 const zcl = @import("zcl.zig");
 const zdo = @import("zdo.zig");
 
-pub const Kind = enum { read, write, configure, bind, unbind, command, remove };
+pub const Kind = enum {
+  read,
+  write,
+  /// A reading set by writing its attribute: it ends with the attribute's status.
+  setting,
+  configure,
+  bind,
+  unbind,
+  command,
+  remove,
+};
 
 /// Most attributes in a request.
 pub const max_attributes = 16;
@@ -103,7 +113,7 @@ fn add(
   deadline: u64,
   id: *u32,
 ) c_int {
-  if (request.kind == .write or request.kind == .configure) {
+  if (request.kind == .write or request.kind == .setting or request.kind == .configure) {
     replaceWaiting(ctx, d.ieee, request, &built.frame);
   }
   var r = request;
@@ -169,6 +179,33 @@ pub fn write(
   };
   return zclRequest(ctx, target, r, false, zcl.Command.write_attributes, deadline, id, Payload{
     .attributes = attributes,
+  });
+}
+
+/// Sets a reading by writing its attribute, as `skep_set_reading` does: its request ends with the
+/// attribute's status as its own, as a command's does.
+pub fn setting(
+  ctx: *Context,
+  target: *const Target,
+  attribute: u16,
+  value: zcl.Value,
+  deadline: u64,
+  id: *u32,
+) c_int {
+  var r: Request = .{ .id = 0, .kind = .setting, .count = 1 };
+  r.attributes[0] = attribute;
+  const Payload = struct {
+    attribute: u16,
+    value: zcl.Value,
+    fn write(p: @This(), w: *std.Io.Writer) error{ WriteFailed, BadValue }!void {
+      try w.writeInt(u16, p.attribute, .little);
+      try w.writeByte(p.value.type);
+      try zcl.writeValue(w, p.value);
+    }
+  };
+  return zclRequest(ctx, target, r, false, zcl.Command.write_attributes, deadline, id, Payload{
+    .attribute = attribute,
+    .value = value,
   });
 }
 
@@ -378,6 +415,10 @@ pub fn ended(
         const status = zcl.statusOf(frame.payload, h.command, a) catch zcl.Status.failure;
         _ = event.addAttribute(.{ .id = a, .status = status });
       }
+    },
+    .setting => {
+      event.status = zcl.statusOf(frame.payload, h.command, r.attributes[0]) catch
+        zcl.Status.failure;
     },
     // Whatever the device answered, it did not refuse.
     else => {},

@@ -544,17 +544,21 @@ from its clusters. Not done yet.
   `off`, `auto`, `heat`, and so on. Their value stays the attribute's
   number, as the C API gives every reading, and
   `skep_device_get_reading_values()` lists the names of a reading's
-  values, which clients show and take. skep-protocol gives a named
-  value's name with its number, and takes either; D-Bus gives the name.
-  Booleans stay 1 and 0, as `on` does. Not done yet.
+  values, which clients show and take. Booleans stay 1 and 0, as `on`
+  does.
+  - skep-protocol gives a named value's name with its number, and takes
+    either; D-Bus gives the name. Not done yet.
 - A reading can be made of some bits of its attribute: `heating` is 1
-  while ThermostatRunningState says the thermostat heats. Not done yet.
+  while ThermostatRunningState says the thermostat heats.
 - Readings whose attribute the ZCL lets clients write, such as a
   thermostat's setpoint and mode, are set by writing it (Write
   Attributes), as others are by a command of their cluster; within the
   attribute's range, the device's own limits where it gives them (a
   thermostat's MinHeatSetpointLimit and MaxHeatSetpointLimit, read with
-  the other bounds), or the names of its values. Not done yet.
+  the other bounds, which the state now keeps signed), or the names of
+  its values. The request ends with the attribute's status, as a
+  command's does, and a newer setting replaces one still waiting for a
+  sleepy device, as a newer write does.
 
 ### Thermostats
 

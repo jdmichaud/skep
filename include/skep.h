@@ -52,8 +52,8 @@ extern "C" {
 /* Version ---------------------------------------------------------------- */
 
 #define SKEP_VERSION_MAJOR 0
-#define SKEP_VERSION_MINOR 1
-#define SKEP_VERSION_PATCH 3
+#define SKEP_VERSION_MINOR 2
+#define SKEP_VERSION_PATCH 0
 
 /*
  * Version of the library loaded at run time, encoded as
@@ -895,6 +895,29 @@ struct skep_reading_source {
 int skep_device_get_readings(const skep_ctx *ctx, uint64_t device, struct skep_reading_source *sources,
                              size_t capacity, size_t *count);
 
+/* A value of a reading whose values are names, and its name. */
+struct skep_reading_value {
+  double value;
+  const char *name;
+  uint64_t reserved[2]; /* for later versions */
+};
+
+/*
+ * The names of a reading's values, for one whose values are names rather
+ * than numbers, such as a thermostat's "mode" ("off", "auto", "heat"...):
+ * its value, in events and in skep_device_get_readings(), is then the
+ * attribute's own, which clients show by its name, and
+ * skep_set_reading() takes those values only. None (*count 0) for a
+ * reading whose values are numbers. Same capacity and count convention as
+ * skep_get_devices().
+ *
+ * Errors: -ENODEV, -EAGAIN (not interviewed yet), -ENOENT (no such
+ * reading on the endpoint).
+ */
+int skep_device_get_reading_values(const skep_ctx *ctx, uint64_t device, uint8_t endpoint,
+                                   const char *reading, struct skep_reading_value *values,
+                                   size_t capacity, size_t *count);
+
 /*
  * Set the device up again from the start, after a failed setup or when
  * the device lost its configuration. SKEP_EVENT_DEVICE_READY or
@@ -1039,11 +1062,14 @@ struct skep_setting {
  * Set a reading of a device's endpoint to a value in its unit, as
  * skep_device_get_readings() lists it with settable at 1: "on" (1 or 0),
  * "level" (%, 0 switching the light off), "color_temperature" (K), "hue"
- * (°) and "saturation" (%). libskep sends the command of the reading's
- * cluster that sets it, with the value scaled back, such as Move to Level
- * with On/Off; SKEP_EVENT_REQUEST_DONE carries the status the device
- * answered with. The device's reports then tell its new state, if it is
- * set up to report it.
+ * (°) and "saturation" (%), among others. libskep sends the command of the
+ * reading's cluster that sets it, with the value scaled back, such as Move
+ * to Level with On/Off, or writes the reading's attribute, as for a
+ * thermostat's setpoint; a reading whose values are names takes one of
+ * the values skep_device_get_reading_values() lists, and one made of an
+ * attribute's bits 1 or 0. SKEP_EVENT_REQUEST_DONE carries the status the
+ * device answered with, the attribute's for a write. The device's reports
+ * then tell its new state, if it is set up to report it.
  *
  * Errors: -ENOENT (no such reading on the endpoint), -ENOTSUP (a reading
  * that cannot be set), -ERANGE (a value outside the reading's min and
