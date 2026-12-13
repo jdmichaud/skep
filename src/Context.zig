@@ -14,6 +14,8 @@ const requests = @import("requests.zig");
 const setup = @import("setup.zig");
 const zdo = @import("zdo.zig");
 const zcl = @import("zcl.zig");
+const clock = @import("clock.zig");
+const Profile = @import("profile.zig");
 
 const Context = @This();
 
@@ -52,6 +54,8 @@ ops_len: usize = 0,
 busy: Busy = .idle,
 /// The time last given, on the application's clock.
 now: u64 = 0,
+/// The wall-clock time, once the application gives it, which the Time cluster answers with.
+wall: ?clock.Wall = null,
 /// What is asked of devices, and waits for their answers, with the numbers of their frames.
 exchanges: exchange.Queue = .{},
 /// `stop` was called: once the driver is idle, the state is refreshed, then the context stops.
@@ -1027,9 +1031,55 @@ const ota_query_next_image_response = zcl.ClusterCommand.ota_upgrade.query_next_
 /// The status of a Query Next Image Response that offers no image.
 const ota_no_image_available: u8 = 0x98;
 
-/// What a device sent by itself: attribute reports, and cluster commands. libskep answers on the
-/// coordinator's behalf: "no image available" to firmware update queries, since updates are not
-/// supported, and a Default Response wherever the frame asks for one.
+/// The longest answer to a read: as many attributes as a frame takes.
+const max_read_answer = 80;
+
+/// The answer to a device's read of a cluster of the coordinator: the Time cluster's attributes,
+/// once the application gave the time, as the device's profile says it counts it; and for the
+/// others UNSUPPORTED_ATTRIBUTE, which a Default Response of success, as before, did not say.
+fn readAnswer(
+  ctx: *const Context,
+  d: *const State.Device,
+  cluster: u16,
+  ids: []const u8,
+  out: []u8,
+) []const u8 {
+  var w: std.Io.Writer = .fixed(out);
+  var i: usize = 0;
+  while (i + 2 <= ids.len) : (i += 2) {
+    const id = std.mem.readInt(u16, ids[i..][0..2], .little);
+    const value: ?zcl.Value = if (cluster != zcl.Cluster.time)
+      null
+    else if (ctx.wall) |wall|
+      clock.attribute(wall, Profile.of(d).timeEpoch(), id, ctx.now)
+    else
+      null;
+    // What does not fit is left out: the device reads it again.
+    const record = w.end;
+    w.writeInt(u16, id, .little) catch break;
+    if (value) |v| {
+      w.writeAll(&.{ zcl.Status.success, v.type }) catch {
+        w.end = record;
+        break;
+      };
+      zcl.writeValue(&w, v) catch {
+        w.end = record;
+        break;
+      };
+    } else {
+      w.writeByte(zcl.Status.unsupported_attribute) catch {
+        w.end = record;
+        break;
+      };
+    }
+  }
+  return w.buffered();
+}
+
+/// What a device sent by itself: attribute reports, cluster commands, and reads of the
+/// coordinator's clusters. libskep answers on the coordinator's behalf: the Time cluster's
+/// attributes to reads of them, "no image available" to firmware update queries, since updates
+/// are not supported, and a Default Response wherever the frame asks for one.
 fn unsolicited(ctx: *Context, d: *const State.Device, frame: *const driver_layer.Frame) void {
   if (frame.profile == zdo.profile) return;
   const parsed = zcl.Frame.parse(frame.bytes()) catch return;
@@ -1042,6 +1092,21 @@ fn unsolicited(ctx: *Context, d: *const State.Device, frame: *const driver_layer
     .sequence = h.sequence,
     .command = zcl.Command.default_response,
   };
+  if (!h.cluster_specific and !h.from_server and h.command == zcl.Command.read_attributes) {
+    // A read of one of the coordinator's clusters, of which it serves the Time cluster.
+    if (!frame.broadcast) {
+      answer.command = zcl.Command.read_attributes_response;
+      var payload: [max_read_answer]u8 = undefined;
+      exchange.reply(
+        ctx,
+        d,
+        frame,
+        answer,
+        readAnswer(ctx, d, frame.cluster, parsed.payload, &payload),
+      );
+    }
+    return;
+  }
   if (h.cluster_specific and frame.cluster == ota_cluster and h.command == ota_query_next_image) {
     // No image, since firmware updates are not done yet; the query is reported all the same.
     answer.cluster_specific = true;

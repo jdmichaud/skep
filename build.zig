@@ -191,6 +191,8 @@ fn addSkepd(
     .root_source_file = b.path("src/skepd/main.zig"),
     .target = target,
     .optimize = optimize,
+    // localtime_r(), for the time zone: libc is linked for libskep anyway.
+    .link_libc = true,
     .imports = &.{
       .{ .name = "skep_h", .module = skep_h },
       .{ .name = "serial", .module = serial },

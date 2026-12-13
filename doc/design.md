@@ -403,7 +403,8 @@ The API is in [include/skep.h](../include/skep.h).
   they are: a ZCL Default Response where a unicast frame asks for one, of
   status success for a command whether the application handles it or not
   (as zigbee-herdsman answers); reads of the coordinator's own clusters
-  (Basic, not done yet); and "no image available" to OTA queries, since
+  (Time, see Time below; Basic, not done yet); and "no image available"
+  to OTA queries, since
   firmware updates are not in version 1, while the query is reported as
   a command, so that the application knows a device asks. An application
   could not answer them itself: the answer carries the query's sequence
@@ -600,17 +601,18 @@ themselves.
   sets them again every hour, which follows a change of daylight saving
   within the hour. The time is only as right as the machine's clock: a
   board without a battery-backed clock has the wrong time until it gets
-  it from the network. Not done yet.
+  it from the network.
 - libskep answers reads of the Time cluster: Time (UTC, seconds since
   2000 as the ZCL says), TimeStatus (master, synchronized), TimeZone
   (the offset, daylight saving included, so that DstShift is 0),
-  StandardTime and LocalTime. Without the time, and for the clusters the
-  coordinator does not serve, it answers UNSUPPORTED_ATTRIBUTE, rather
-  than the Default Response of success it answered every read with.
-  Not done yet.
+  StandardTime and LocalTime; TimeStatus as zigbee-herdsman's coordinator
+  says it, master, not synchronized. Without the time, and for the
+  clusters the coordinator does not serve, it answers
+  UNSUPPORTED_ATTRIBUTE, rather than the Default Response of success it
+  answered every read with.
 - Some models count from 1970 rather than 2000: Sonoff's TRVZB, as
   zigbee-herdsman-converters answers it. That is a quirk of the model's
-  entry. Not done yet.
+  entry, which the profile gives.
 - Not chosen: the daylight saving rules (DstStart, DstEnd), which would
   take the time zone database into libskep; giving the offset with
   daylight saving included says the same to devices, until the next
@@ -633,7 +635,7 @@ themselves.
   settings, read only. Their attributes are ported from
   zigbee-herdsman-converters' TRVZB definition.
 - The TRVZB's entry: its temperature calibration spans ±12.7 °C, and it
-  counts time from 1970 (not done yet).
+  counts time from 1970.
 
 ## skepd
 

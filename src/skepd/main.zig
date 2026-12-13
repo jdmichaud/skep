@@ -86,6 +86,10 @@ const Saving = struct {
 /// that dies takes at most this long of them with it.
 const refresh_interval = 3600 * 1000;
 
+/// How often to give libskep the wall-clock time again, in milliseconds: a change of daylight
+/// saving reaches devices within this long.
+const time_interval = 3600 * 1000;
+
 const Options = struct {
   /// Required by the drivers that talk to a serial device.
   device: ?[:0]const u8 = null,
@@ -166,6 +170,8 @@ const Daemon = struct {
   notifier: Notifier,
   /// When to tell systemd's watchdog that the loop runs, if it watches.
   watchdog_at: ?u64 = null,
+  /// When to give libskep the wall-clock time again: at once, then every hour.
+  time_at: u64 = 0,
   /// The devices, on D-Bus.
   published: Published,
   /// Which bus they are on, for the log: "session" or "system".
@@ -256,6 +262,20 @@ const Daemon = struct {
     // -ENOBUFS: one is already under way.
     if (r != 0 and !libskep.is(r, .NOBUFS)) {
       d.print("cannot refresh the state: {t}", .{ libskep.errno(r) });
+    }
+  }
+
+  /// Gives libskep the wall-clock time and the time zone's offset, for the devices that read the
+  /// time, as thermostats do.
+  fn setTime(d: *Daemon) void {
+    d.time_at = d.now() + time_interval;
+    const unix = @divFloor(time.now(d.io), std.time.ms_per_s);
+    const offset = time.utcOffset(unix);
+    const r = c.skep_set_time(d.ctx, unix, offset, d.now());
+    if (r != 0) {
+      d.print("the system's clock is not right, devices are not given the time: {t}", .{
+        libskep.errno(r),
+      });
     }
   }
 
@@ -621,6 +641,7 @@ const Daemon = struct {
       if (d.published.bus.deadline()) |t| {
         deadline = if (deadline) |other| @min(other, t) else t;
       }
+      deadline = if (deadline) |other| @min(other, d.time_at) else d.time_at;
       var libskep_deadline: u64 = 0;
       if (c.skep_next_deadline(d.ctx, &libskep_deadline) != 0) {
         deadline = if (deadline) |t| @min(t, libskep_deadline) else libskep_deadline;
@@ -690,6 +711,9 @@ const Daemon = struct {
       }
       d.published.bus.advance(d.now());
       d.busNews();
+      if (d.now() >= d.time_at) {
+        d.setTime();
+      }
     }
   }
 };

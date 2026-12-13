@@ -59,6 +59,8 @@ pub const Type = struct {
   pub const int16: u8 = 0x29;
   pub const int32: u8 = 0x2b;
   pub const enum8: u8 = 0x30;
+  /// Seconds since 2000-01-01 UTC, as the ZCL counts time.
+  pub const utc_time: u8 = 0xe2;
   pub const char_string: u8 = 0x42;
   pub const array: u8 = 0x48;
   pub const structure: u8 = 0x4c;

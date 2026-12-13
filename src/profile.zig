@@ -99,6 +99,11 @@ fn definedIn(t: []const []const readings.Definition, listed: *const readings.Def
   return false;
 }
 
+/// Where the device counts time from, when it reads the coordinator's.
+pub fn timeEpoch(p: Profile) @import("clock.zig").Epoch {
+  return p.model.time_epoch;
+}
+
 /// A step of the device's setup, and whether the device may refuse it: the ZCL's steps are taken
 /// whatever attributes the device has, a model's are known to suit it.
 pub const Planned = struct {

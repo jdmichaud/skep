@@ -28,6 +28,11 @@ it gives clients, and forgets them when the network goes down, as when the
 dongle is unplugged: nothing says they still hold. Once the network is up,
 and when a device is set up, it reads the devices for those it has none of.
 
+It gives devices that read it the time, as thermostats that follow a weekly
+schedule do: the system's, in its time zone, which libc takes from _TZ_ or
+_/etc/localtime_, again every hour, so that a change of daylight saving
+reaches them. A clock set before 2000 is not given.
+
 It publishes the devices, their names and their last readings on D-Bus,
 read-only, for desktop widgets, status bars and scripts, as *skep-dbus*(7)
 says: on the user's session bus if there is one, on the system bus
@@ -165,6 +170,10 @@ _JOURNAL_STREAM_
 
 _NOTIFY_SOCKET_
 	Where systemd listens for skepd's readiness and status.
+
+_TZ_
+	The time zone of the time given to devices, as *tzset*(3) says; by
+	default _/etc/localtime_'s.
 
 _DBUS_SESSION_BUS_ADDRESS_, _DBUS_SYSTEM_BUS_ADDRESS_
 	The session bus, which skepd publishes the devices on if this names one,

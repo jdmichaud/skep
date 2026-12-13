@@ -325,6 +325,21 @@ int skep_next_deadline(const skep_ctx *ctx, uint64_t *deadline);
  */
 int skep_advance(skep_ctx *ctx, uint64_t now);
 
+/*
+ * The wall-clock time at now, on the clock skep_advance() takes:
+ * unix_time in seconds since 1970-01-01 UTC, and utc_offset the local
+ * time's offset from UTC in seconds, daylight saving included (3600 for
+ * Central European Time, 7200 in summer). libskep counts on from it, and
+ * answers the devices that read the coordinator's Time cluster, such as
+ * thermostats that follow a weekly schedule; until it is given, they are
+ * told it has no time. Give it again when the offset changes, with
+ * daylight saving, or the time is set anew.
+ *
+ * Errors: -EINVAL (a time before 2000, or an offset of more than 16
+ * hours).
+ */
+int skep_set_time(skep_ctx *ctx, int64_t unix_time, int32_t utc_offset, uint64_t now);
+
 /* Events ----------------------------------------------------------------- */
 
 typedef struct skep_event skep_event;

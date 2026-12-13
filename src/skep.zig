@@ -15,6 +15,7 @@ const requests = @import("requests.zig");
 const setup = @import("setup.zig");
 const readings = @import("readings.zig");
 const Profile = @import("profile.zig");
+const clock = @import("clock.zig");
 pub const zcl = @import("zcl.zig");
 pub const sim = @import("driver/sim/sim.zig");
 const driver_layer = @import("driver/driver.zig");
@@ -103,6 +104,12 @@ export fn skep_next_deadline(ctx: *const Context, deadline: *u64) c_int {
 
 export fn skep_advance(ctx: *Context, now: u64) c_int {
   return ctx.advance(now);
+}
+
+export fn skep_set_time(ctx: *Context, unix_time: i64, utc_offset: i32, now: u64) c_int {
+  if (!clock.valid(unix_time, utc_offset)) return err(.INVAL);
+  ctx.wall = .{ .unix_time = unix_time, .at = now, .offset = utc_offset };
+  return 0;
 }
 
 export fn skep_next_event(ctx: *Context) ?*Event {
@@ -1501,6 +1508,87 @@ test "a Sonoff valve has Sonoff's settings, and its model's calibration range" {
   try testing.expectEqualSlices(u8, &.{ 0x00, 0x00, zcl.Type.boolean, 0x01 }, lock[3..]);
 }
 
+/// What the coordinator answered a device's read with: the payload of its last frame, checked to
+/// be a Read Attributes Response of `cluster`.
+fn readAnswered(ctx: *Context, dev: *const sim.Device, cluster: u16, ids: []const u16) ![]const u8 {
+  // What it sent before: forgotten.
+  ctx.driver.?.sim.sent_len = 0;
+  ctx.driver.?.sim.read(dev, cluster, ids);
+  for (0..8) |_| {
+    if (skep_advance(ctx, ctx.now) != 0) return error.OutOfMemory;
+    while (skep_next_event(ctx)) |e| {
+      skep_event_free(e);
+    }
+  }
+  const sim_driver = &ctx.driver.?.sim;
+  if (sim_driver.sent_len == 0) return error.TestExpectedAnswer;
+  const sent = &sim_driver.sent[sim_driver.sent_len - 1];
+  try testing.expectEqual(cluster, sent.cluster);
+  const bytes = sent.bytes();
+  try testing.expectEqual(zcl.Command.read_attributes_response, bytes[2]);
+  return bytes[3..];
+}
+
+test "devices read the time the application gives, from their model's epoch" {
+  var devices = [_]sim.Device{
+    simThermostat(),
+    .{
+      .ieee = 0x6083dafffe230000,
+      .nwk = 0x6480,
+      .manufacturer = "SONOFF",
+      .manufacturer_code = 0x1286,
+      .model = "TRVZB",
+      .input_clusters = &.{ 0x0000, 0x0201 },
+      .output_clusters = &.{ 0x000a },
+    },
+  };
+  const ctx = try simContext(&testing.allocator, &devices);
+  defer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  ctx.driver.?.sim.device(.{ .ieee = 0x6083dafffe230000, .nwk = 0x6480, .kind = .joined });
+  for (0..2) |_| {
+    skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  }
+  const time = zcl.AttributeId.time.time;
+  const local = zcl.AttributeId.time.local_time;
+
+  // No time given yet: none to give.
+  try testing.expectEqualSlices(
+    u8,
+    &.{ 0x00, 0x00, zcl.Status.unsupported_attribute },
+    try readAnswered(ctx, &devices[0], zcl.Cluster.time, &.{ time }),
+  );
+
+  // 2026-12-13 12:00:00 UTC, in Paris in winter: seconds since 2000, and since 1970 for the TRVZB.
+  try testing.expectEqual(err(.INVAL), skep_set_time(ctx, 0, 0, ctx.now));
+  try testing.expectEqual(0, skep_set_time(ctx, 1_796_904_000, 3600, ctx.now));
+  var expected: [16]u8 = undefined;
+  var w: std.Io.Writer = .fixed(&expected);
+  for ([_]struct { u16, u8, u32 }{
+    .{ time, zcl.Type.utc_time, 1_796_904_000 - 946_684_800 },
+    .{ local, zcl.Type.uint32, 1_796_904_000 - 946_684_800 + 3600 },
+  }) |a| {
+    try w.writeInt(u16, a[0], .little);
+    try w.writeAll(&.{ zcl.Status.success, a[1] });
+    try w.writeInt(u32, a[2], .little);
+  }
+  try testing.expectEqualSlices(
+    u8,
+    w.buffered(),
+    try readAnswered(ctx, &devices[0], zcl.Cluster.time, &.{ time, local }),
+  );
+  const trvzb = try readAnswered(ctx, &devices[1], zcl.Cluster.time, &.{ time });
+  try testing.expectEqual(1_796_904_000, std.mem.readInt(u32, trvzb[4..8], .little));
+
+  // A cluster the coordinator does not serve: nothing of it.
+  try testing.expectEqualSlices(
+    u8,
+    &.{ 0x05, 0x00, zcl.Status.unsupported_attribute },
+    try readAnswered(ctx, &devices[0], zcl.Cluster.basic, &.{ 0x0005 }),
+  );
+}
+
 test "a bulb's readings and colour are set by its clusters' commands" {
   var devices = [_]sim.Device{ simBulb() };
   const ctx = try simContext(&testing.allocator, &devices);
@@ -2257,6 +2345,7 @@ test {
   _ = @import("readings.zig");
   _ = @import("profile.zig");
   _ = @import("vendors.zig");
+  _ = @import("clock.zig");
   _ = @import("driver/driver.zig");
   _ = @import("driver/ezsp/ezsp.zig");
   _ = @import("ezsp_fuzz.zig");

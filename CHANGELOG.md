@@ -22,6 +22,10 @@ publishes the section of each released version as its release notes.
 - skep-protocol gives the names of readings' values, such as a
   thermostat's mode, `heat` (`value_name`, `values`), and `set` takes
   them; on D-Bus, such a reading's value is its name, a string.
+- Devices that read the coordinator's Time cluster, such as thermostats
+  following their weekly schedule, get the time: skepd gives libskep the
+  system's, in its time zone (`skep_set_time()`), every hour, and
+  libskep answers them, from 1970 for the TRVZB, which counts so.
 - libskep: readings whose values are names, such as a thermostat's mode,
   listed by `skep_device_get_reading_values()`; readings made of some
   bits of their attribute; and readings set by writing their attribute,
@@ -32,6 +36,12 @@ publishes the section of each released version as its release notes.
 - skepd forgets the devices' last readings when the network goes down,
   as when the dongle is unplugged, rather than give them as current:
   they come back as devices report or are read once it is up again.
+
+### Fixed
+
+- libskep answered devices' reads of the coordinator's attributes with a
+  Default Response of success, which said nothing of them; it answers
+  them with their values, or UNSUPPORTED_ATTRIBUTE.
 
 ## [0.1.2] - 2026-11-18
 

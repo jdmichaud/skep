@@ -348,6 +348,31 @@ pub const Driver = struct {
     d.post(.{ .message = frame });
   }
 
+  /// A simulated device reads attributes of a cluster of the coordinator, as a thermostat reads
+  /// the time.
+  pub fn read(d: *Driver, dev: *const Device, cluster: u16, ids: []const u16) void {
+    var frame: driver.Frame = .{
+      .address = dev.nwk,
+      .profile = 0x0104,
+      .cluster = cluster,
+      .source_endpoint = 1,
+      .destination_endpoint = 1,
+    };
+    var w: std.Io.Writer = .fixed(&frame.payload);
+    const header: zcl.Header = .{
+      .cluster_specific = false,
+      .from_server = false,
+      .sequence = 0x41,
+      .command = zcl.Command.read_attributes,
+    };
+    header.write(&w) catch unreachable;
+    for (ids) |id| {
+      w.writeInt(u16, id, .little) catch unreachable;
+    }
+    frame.len = @intCast(w.end);
+    d.post(.{ .message = frame });
+  }
+
   /// A message comes in from a device. For tests.
   pub fn receive(d: *Driver, message: driver.Frame) void {
     d.post(.{ .message = message });

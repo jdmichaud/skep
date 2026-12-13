@@ -30,6 +30,7 @@
 
 const std = @import("std");
 const readings = @import("readings.zig");
+const clock = @import("clock.zig");
 const zcl = @import("zcl.zig");
 
 pub const Step = union(enum) {
@@ -82,6 +83,8 @@ pub const standard_setups = [_]ClusterSetup{
 pub const Entry = struct {
   /// The model identifier the device gives in its Basic cluster.
   model: []const u8,
+  /// Where it counts time from, when it reads the coordinator's: the ZCL's 2000, or 1970.
+  time_epoch: clock.Epoch = .zcl,
   steps: []const Step,
   /// Readings whose scale is the device's, or that it gets wrong, before the standard ones.
   readings: []const readings.Definition = &.{},
@@ -118,9 +121,11 @@ fn reporting(attribute: u16, t: u8, min: u16, max: u16, change: u64) zcl.Reporti
 
 pub const entries = [_]Entry{
   // SONOFF TRVZB, a radiator valve: set up as the ZCL's thermostats are, with Sonoff's settings;
-  // its temperature calibration spans ±12.7 °C, not the ZCL's ±2.5 °C.
+  // its temperature calibration spans ±12.7 °C, not the ZCL's ±2.5 °C, and it counts time from
+  // 1970, as zigbee-herdsman-converters answers it (customTimeResponse("1970_UTC")).
   .{
     .model = "TRVZB",
+    .time_epoch = .unix,
     .steps = &.{},
     .readings = &.{.{
       .cluster = Cluster.thermostat,
