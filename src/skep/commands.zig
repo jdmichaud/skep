@@ -451,7 +451,7 @@ pub const commands = [_]Command{
     ,
     .more =
     \\Days are names or their first three letters, ranges of them, or several separated by
-    \\commas: monday, mon-fri, sat,sun; away is the thermostat's away days. A transition is a
+    \\commas: monday, mon-fri, mon-sun, sat,sun; away is the thermostat's away days. A transition is a
     \\time and a temperature: 07:00/19. How many a day takes, and from what time, is the
     \\thermostat's: a Sonoff TRVZB takes 6, the first at 00:00.
     ,
@@ -973,7 +973,9 @@ fn dayOf(name: []const u8) ?u3 {
   return null;
 }
 
-/// Days, as bits: names, or ranges of them within the week, separated by commas.
+/// Days, as bits: names, or ranges of them, separated by commas. A range goes on from its first
+/// day to its last, round the end of the week if need be: monday-sunday is the week, whichever
+/// day it starts on, and friday-monday four days.
 fn daysOf(text: []const u8) ?u8 {
   var days: u8 = 0;
   var parts = std.mem.splitScalar(u8, text, ',');
@@ -981,9 +983,12 @@ fn daysOf(text: []const u8) ?u8 {
     if (std.mem.indexOfScalar(u8, part, '-')) |dash| {
       const first = dayOf(part[0..dash]) orelse return null;
       const last = dayOf(part[dash + 1..]) orelse return null;
-      if (first > last or last > 6) return null;
-      for (first..@as(usize, last) + 1) |d| {
+      // The away days are not of the week.
+      if (first > 6 or last > 6) return null;
+      var d: u8 = first;
+      while (true) : (d = (d + 1) % 7) {
         days |= @as(u8, 1) << @intCast(d);
+        if (d == last) break;
       }
     } else {
       days |= @as(u8, 1) << (dayOf(part) orelse return null);
@@ -1626,6 +1631,19 @@ test "mistakes say what is wrong, and how to use the command" {
   try expectParsed(
     &.{ "schedule", "valve", "mon-fri", "00:00/16", "06:30/19.5°C" },
     "{\"id\":1,\"method\":\"set_schedule\",\"params\":{\"device\":\"valve\",\"days\":[\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\"],\"transitions\":[{\"time\":\"00:00\",\"heating_setpoint\":16},{\"time\":\"06:30\",\"heating_setpoint\":19.5}]}}",
+  );
+  // A range goes round the end of the week: sunday is the first day on the wire, not here.
+  try expectParsed(
+    &.{ "schedule", "valve", "mon-sun" },
+    "\"days\":[\"sunday\",\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\",\"saturday\"]}}",
+  );
+  try expectParsed(
+    &.{ "schedule", "valve", "fri-mon" },
+    "\"days\":[\"sunday\",\"monday\",\"friday\",\"saturday\"]}}",
+  );
+  try expectParsed(
+    &.{ "schedule", "valve", "mon-away", "07:00/19" },
+    "skep schedule: <days>: \"mon-away\" is not days, such as monday-friday\n",
   );
   try expectParsed(
     &.{ "schedule", "valve", "someday", "07:00/19" },

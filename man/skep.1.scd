@@ -104,7 +104,8 @@ to drive the terminal, nor to forge lines.
 	given. Or set the _days_ to the transitions given, such as 00:00/16
 	07:00/19: from each time, its setpoint holds until the next. Days are
 	names or their first three letters, ranges of them, or several
-	separated by commas: *monday*, *mon-fri*, *sat,sun*; *away* is the
+	separated by commas: *monday*, *mon-fri*, *sat,sun*, *mon-sun* for the
+	whole week; *away* is the
 	thermostat's away days. How many transitions a day takes, and from what
 	time, is the thermostat's: a Sonoff TRVZB takes 6, the first at 00:00.
 	Each day ends with how long ago it was learnt. A thermostat that cannot
