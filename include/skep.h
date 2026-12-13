@@ -52,7 +52,7 @@ extern "C" {
 /* Version ---------------------------------------------------------------- */
 
 #define SKEP_VERSION_MAJOR 0
-#define SKEP_VERSION_MINOR 2
+#define SKEP_VERSION_MINOR 3
 #define SKEP_VERSION_PATCH 0
 
 /*
