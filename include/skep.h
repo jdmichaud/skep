@@ -394,7 +394,8 @@ enum skep_event_type {
    * A cluster command sent by a device, for instance by a remote, or a
    * firmware update query. libskep answers each with what the ZCL asks: a
    * Default Response of status success where a unicast command asks for
-   * one, and "no image available" to a firmware update query.
+   * one, and "no image available" to a firmware update query. What a
+   * device asks during its skep_update_firmware() is not reported.
    */
   SKEP_EVENT_COMMAND = 8,
   /*
@@ -417,6 +418,13 @@ enum skep_event_type {
    * would most likely reject the step again; skep_setup_device() does.
    */
   SKEP_EVENT_DEVICE_SETUP_FAILED = 12,
+  /*
+   * A firmware update went further: skep_event_get_progress() tells how
+   * far, skep_event_get_request() which, skep_event_get_device() whose.
+   * One event for each hundredth of the image the device was sent, at
+   * most.
+   */
+  SKEP_EVENT_UPDATE_PROGRESS = 13,
 };
 
 /*
@@ -470,10 +478,16 @@ int skep_event_get_error(const skep_event *event);
  *       The ZDO status of the Leave response.
  *   skep_permit_join(), skep_refresh_state()
  *       Always 0: no device answers.
+ *   skep_update_firmware()
+ *       The ZCL status the device ended its update with (Upgrade End
+ *       Request): 0 if it took the image, or for instance 0x96
+ *       (INVALID_IMAGE) or 0x95 (ABORT).
  */
 uint8_t skep_event_get_status(const skep_event *event);
 
-/* SKEP_EVENT_REQUEST_DONE: the request id. */
+/*
+ * SKEP_EVENT_REQUEST_DONE and SKEP_EVENT_UPDATE_PROGRESS: the request id.
+ */
 uint32_t skep_event_get_request(const skep_event *event);
 
 enum skep_network_origin {
@@ -1198,6 +1212,56 @@ int skep_device_get_schedule(const skep_ctx *ctx, uint64_t device, uint8_t day,
  */
 int skep_set_color(skep_ctx *ctx, const struct skep_setting *setting, uint32_t rgb,
                    uint64_t deadline, uint32_t *request);
+
+/* Largest firmware image skep_update_firmware() takes, in bytes. */
+#define SKEP_MAX_IMAGE_SIZE (16 * 1024 * 1024)
+
+/*
+ * Update a device's firmware with an image: a ZCL OTA Upgrade file (size
+ * bytes), as device makers publish them, which libskep copies. libskep
+ * tells the device that there is an image, then answers what the device
+ * asks: which image, its bytes a block at a time, and how it ended. The
+ * device leads, and takes its time: minutes for a mains-powered one,
+ * hours for some battery-powered ones. SKEP_EVENT_UPDATE_PROGRESS tells
+ * how far it is. The request ends once the device says how its update
+ * ended (see skep_event_get_status()): it then restarts with the image,
+ * by itself.
+ *
+ * libskep reads the image's header only: what it is for. The device
+ * checks the rest, and its maker's signature if it has one, before it
+ * installs it. An image is given to a device of its manufacturer code and
+ * image type, and of the hardware versions and address it names if any,
+ * that runs an older version. The device itself says what it is, when it
+ * asks, so a wrong image is found out then, not when the request is made.
+ *
+ * The deadline is as for other requests: a sleepy device is told when it
+ * is next heard from, and the update can take long. A device that
+ * started, then asks nothing more for an hour, ends the request with
+ * -ETIMEDOUT. One update at a time. Canceled, or lost with the context,
+ * the device is told to stop when it next asks for a block.
+ *
+ * Errors: -ENODEV, -ENETDOWN, -EBUSY (an update is under way), -EFBIG
+ * (more than SKEP_MAX_IMAGE_SIZE), -EINVAL (not an OTA Upgrade file, or
+ * not a whole one), -EAGAIN (the device's interview is not done),
+ * -ENOTSUP (the device does not update its firmware this way: no OTA
+ * Upgrade cluster), -ENOEXEC (the image is for another device, by the
+ * address it names), -ENOMEM.
+ *
+ * Errors of its SKEP_EVENT_REQUEST_DONE: -ENOEXEC (the image is not for
+ * this device: another manufacturer, image type or hardware version),
+ * -EALREADY (the device runs this version or a newer one), -EHOSTUNREACH,
+ * -ETIMEDOUT, -ECANCELED.
+ */
+int skep_update_firmware(skep_ctx *ctx, uint64_t device, const uint8_t *image, size_t size,
+                         uint64_t deadline, uint32_t *request);
+
+/*
+ * SKEP_EVENT_UPDATE_PROGRESS: how many bytes of the image the device was
+ * sent (*done), of how many (*total).
+ *
+ * Errors: -EINVAL (not such an event).
+ */
+int skep_event_get_progress(const skep_event *event, uint32_t *done, uint32_t *total);
 
 /*
  * Give up a pending request. It ends at once with SKEP_EVENT_REQUEST_DONE

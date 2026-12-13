@@ -25,6 +25,7 @@ pub const Type = enum(c_int) {
   log = 10,
   state_changed = 11,
   device_setup_failed = 12,
+  update_progress = 13,
 };
 
 /// `enum skep_network_origin`, 0 for events of other types.
@@ -46,6 +47,9 @@ error_code: c_int = 0,
 /// For REQUEST_DONE: the request's id, and the device's status.
 request: u32 = 0,
 status: u8 = 0,
+/// For UPDATE_PROGRESS: how many bytes of the image the device was sent, and how many it has.
+update_done: u32 = 0,
+update_total: u32 = 0,
 /// For PERMIT_JOIN: how long the join window stays open, 0 when it closed.
 duration: c_uint = 0,
 origin: Origin = .none,

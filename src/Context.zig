@@ -10,6 +10,7 @@ const State = @import("State.zig");
 const driver_layer = @import("driver/driver.zig");
 const sim = @import("driver/sim/sim.zig");
 const exchange = @import("exchange.zig");
+const firmware = @import("firmware.zig");
 const requests = @import("requests.zig");
 const setup = @import("setup.zig");
 const zdo = @import("zdo.zig");
@@ -67,13 +68,15 @@ window_seconds: u8 = 0,
 window_open: bool = false,
 /// The network key rotation under way, if any.
 rekey: ?Rekey = null,
+/// The firmware update under way, if any.
+update: ?firmware.Update = null,
 /// The trust center admits new devices: from when a join window is opened until libskep has
 /// closed it. Only then are devices libskep does not know recorded, whether they join, rejoin or
 /// announce themselves: at any other time, such a device is one the trust center did not let in,
 /// or one a device on the network pretends is there.
 admitting: bool = false,
 /// Requests ended without a spare event to report them, by `linkLost`: still to be queued.
-canceled_pending: [max_ops + requests.max_pending]u32 = undefined,
+canceled_pending: [max_ops + requests.max_pending + 1]u32 = undefined,
 canceled_len: usize = 0,
 /// The error of a STOPPED event still to be queued, after the canceled requests.
 stopped_pending: ?c_int = null,
@@ -188,6 +191,7 @@ pub fn destroy(ctx: *Context) void {
   if (ctx.state) |*s| {
     s.deinit(ctx.gpa);
   }
+  firmware.drop(ctx);
   ctx.exchanges.deinit(ctx.gpa);
   ctx.events.destroyAll();
   ctx.spares.destroyAll();
@@ -364,6 +368,10 @@ pub fn cancel(ctx: *Context, id: u32) c_int {
       ctx.ops_len -= 1;
     }
     ctx.cancelRequest(id);
+    return 0;
+  }
+  if (firmware.cancel(ctx, id)) {
+    ctx.kick();
     return 0;
   }
   const result = requests.cancel(ctx, id);
@@ -563,6 +571,7 @@ fn finish(ctx: *Context, error_code: c_int) void {
 
 /// Ends with -ECANCELED the requests the driver has not done, which it then does for no one.
 fn cancelRequests(ctx: *Context) void {
+  _ = firmware.cancel(ctx, null);
   for (ctx.ops[0..ctx.ops_len]) |*op| {
     const id = op.request orelse continue;
     op.request = null;
@@ -642,6 +651,7 @@ pub fn exchangeEnded(ctx: *Context, e: *const exchange.Exchange, outcome: exchan
     .setup => setup.ended(ctx, e, outcome),
     .request => |r| requests.ended(ctx, e, r, outcome),
     .reply => {},
+    .notify => |id| firmware.notifyEnded(ctx, id, outcome),
   }
 }
 
@@ -667,6 +677,7 @@ pub fn keepSchedule(ctx: *Context, ieee: u64, payload: []const u8) void {
 
 /// Forgets a device that left on request: its exchanges go, and so does it.
 pub fn forgetDevice(ctx: *Context, ieee: u64) void {
+  firmware.forget(ctx, ieee);
   ctx.exchanges.forget(ieee);
   // Its requests are ended as canceled; it has no other exchange left.
   while (ctx.exchanges.take(ieee, waitingFor)) |e| {
@@ -716,6 +727,7 @@ pub fn nextDeadline(ctx: *const Context) ?u64 {
   var deadline = d.nextDeadline();
   for ([_]?u64{
     exchange.nextDeadline(ctx),
+    firmware.nextDeadline(ctx),
     if (ctx.rekey) |r| r.switch_at else null,
     if (ctx.rekey) |r| r.send_at else null,
   }) |other| {
@@ -926,6 +938,8 @@ fn process(ctx: *Context) c_int {
       ctx.flushStateChanged();
       ctx.fillSpares() catch return err(.NOMEM);
     }
+    firmware.checkTimes(ctx);
+    ctx.fillSpares() catch return err(.NOMEM);
   }
   ctx.kick();
   ctx.flushStateChanged();
@@ -1045,13 +1059,6 @@ fn onFrame(ctx: *Context, frame: *const driver_layer.Frame) void {
   setup.next(ctx, s.device(ieee) orelse return);
 }
 
-/// The OTA Upgrade cluster, and its commands libskep answers.
-const ota_cluster = zcl.Cluster.ota_upgrade;
-const ota_query_next_image = zcl.ClusterCommand.ota_upgrade.query_next_image;
-const ota_query_next_image_response = zcl.ClusterCommand.ota_upgrade.query_next_image_response;
-/// The status of a Query Next Image Response that offers no image.
-const ota_no_image_available: u8 = 0x98;
-
 /// The longest answer to a read: as many attributes as a frame takes.
 const max_read_answer = 80;
 
@@ -1099,8 +1106,8 @@ fn readAnswer(
 
 /// What a device sent by itself: attribute reports, cluster commands, and reads of the
 /// coordinator's clusters. libskep answers on the coordinator's behalf: the Time cluster's
-/// attributes to reads of them, "no image available" to firmware update queries, since updates
-/// are not supported, and a Default Response wherever the frame asks for one.
+/// attributes to reads of them, what firmware.zig says to the OTA Upgrade cluster's commands, and
+/// a Default Response wherever the frame asks for one.
 fn unsolicited(ctx: *Context, d: *const State.Device, frame: *const driver_layer.Frame) void {
   if (frame.profile == zdo.profile) return;
   const parsed = zcl.Frame.parse(frame.bytes()) catch return;
@@ -1128,11 +1135,18 @@ fn unsolicited(ctx: *Context, d: *const State.Device, frame: *const driver_layer
     }
     return;
   }
-  if (h.cluster_specific and frame.cluster == ota_cluster and h.command == ota_query_next_image) {
-    // No image, since firmware updates are not done yet; the query is reported all the same.
-    answer.cluster_specific = true;
-    answer.command = ota_query_next_image_response;
-    exchange.reply(ctx, d, frame, answer, &.{ ota_no_image_available });
+  const firmware_command = h.cluster_specific and !h.from_server and
+    frame.cluster == zcl.Cluster.ota_upgrade and !frame.broadcast;
+  if (firmware_command and firmware.onCommand(ctx, d, frame, parsed)) return;
+  const answered = firmware_command and switch (h.command) {
+    zcl.ClusterCommand.ota_upgrade.query_next_image,
+    zcl.ClusterCommand.ota_upgrade.image_block_request,
+    zcl.ClusterCommand.ota_upgrade.image_page_request,
+    => true,
+    else => false,
+  };
+  if (answered) {
+    // Answered that there is no image, and reported all the same: the device asks.
   } else if (!frame.broadcast and
     !h.disable_default_response and
     !(!h.cluster_specific and h.command == zcl.Command.default_response)) {

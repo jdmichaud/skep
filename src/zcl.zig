@@ -421,8 +421,14 @@ pub const ClusterCommand = struct {
     pub const move_to_color_temperature: u8 = 0x0a;
   };
   pub const ota_upgrade = struct {
+    pub const image_notify: u8 = 0x00;
     pub const query_next_image: u8 = 0x01;
     pub const query_next_image_response: u8 = 0x02;
+    pub const image_block_request: u8 = 0x03;
+    pub const image_page_request: u8 = 0x04;
+    pub const image_block_response: u8 = 0x05;
+    pub const upgrade_end_request: u8 = 0x06;
+    pub const upgrade_end_response: u8 = 0x07;
   };
 };
 

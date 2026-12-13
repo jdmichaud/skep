@@ -43,6 +43,37 @@ pub const Device = struct {
   /// What it accepted.
   binds: u8 = 0,
   configurations: u8 = 0,
+  /// Its firmware, if it updates it as the OTA Upgrade cluster's client.
+  firmware: ?*Firmware = null,
+};
+
+/// The firmware of a simulated device, and how it takes another: told there is an image, it
+/// asks which, then for its blocks one after the other, and says how it ended.
+pub const Firmware = struct {
+  manufacturer_code: u16 = 0x1286,
+  image_type: u16 = 0x2007,
+  /// What it runs: the image's version once it took it.
+  version: u32,
+  /// Its hardware version, if it gives it when it asks.
+  hardware: ?u16 = null,
+  /// The most bytes it takes in a block.
+  max_block: u8 = 63,
+  /// Asks for a page first, as some devices do.
+  pages: bool = false,
+  /// What it ends the update with: success, or what it found wrong with the image.
+  end_status: u8 = 0,
+  /// Where it puts the image, which is the test's.
+  buffer: []u8 = &.{},
+  /// How much of it it has, of how much, and its version.
+  received: usize = 0,
+  size: usize = 0,
+  offered: u32 = 0,
+  /// The status that stopped it, if any: no image for it, or an abort.
+  stopped: ?u8 = null,
+  /// How many blocks it asked for.
+  blocks: usize = 0,
+  /// Asks for nothing once it knows which image there is: gone, or stuck.
+  stalls: bool = false,
 };
 
 /// An attribute of a simulated device's cluster, and its value.
@@ -250,6 +281,9 @@ pub const Driver = struct {
     } else {
       const request = zcl.Frame.parse(message.bytes()) catch return;
       const h = request.header;
+      if (message.cluster == zcl.Cluster.ota_upgrade and h.from_server) {
+        if (dev.firmware) |f| return d.update(dev, f, request);
+      }
       var response: zcl.Header = .{
         .cluster_specific = false,
         .from_server = true,
@@ -336,6 +370,117 @@ pub const Driver = struct {
     }
     reply.len = @intCast(w.end);
     d.post(.{ .message = reply });
+  }
+
+  /// A simulated device takes a frame of the OTA Upgrade cluster's server, and asks what comes
+  /// next.
+  fn update(d: *Driver, dev: *Device, f: *Firmware, frame: zcl.Frame) void {
+    const ota = zcl.ClusterCommand.ota_upgrade;
+    const payload = frame.payload;
+    if (!frame.header.cluster_specific) {
+      // Its page refused: block by block then.
+      if (frame.header.command == zcl.Command.default_response and payload.len >= 2 and
+        payload[0] == ota.image_page_request) {
+        d.askBlock(dev, f);
+      }
+      return;
+    }
+    switch (frame.header.command) {
+      ota.image_notify => {
+        var query: [11]u8 = undefined;
+        var w: std.Io.Writer = .fixed(&query);
+        w.writeByte(if (f.hardware != null) 0x01 else 0x00) catch unreachable;
+        w.writeInt(u16, f.manufacturer_code, .little) catch unreachable;
+        w.writeInt(u16, f.image_type, .little) catch unreachable;
+        w.writeInt(u32, f.version, .little) catch unreachable;
+        if (f.hardware) |hardware| {
+          w.writeInt(u16, hardware, .little) catch unreachable;
+        }
+        d.ask(dev, zcl.Cluster.ota_upgrade, ota.query_next_image, w.buffered());
+      },
+      ota.query_next_image_response => {
+        if (payload.len < 13 or payload[0] != zcl.Status.success) {
+          f.stopped = if (payload.len > 0) payload[0] else 0xff;
+          return;
+        }
+        f.offered = std.mem.readInt(u32, payload[5..9], .little);
+        f.size = std.mem.readInt(u32, payload[9..13], .little);
+        f.received = 0;
+        if (!f.stalls) {
+          d.askBlock(dev, f);
+        }
+      },
+      ota.image_block_response => {
+        if (payload.len < 14 or payload[0] != zcl.Status.success) {
+          f.stopped = if (payload.len > 0) payload[0] else 0xff;
+          return;
+        }
+        const offset = std.mem.readInt(u32, payload[9..13], .little);
+        const data = payload[14..][0..payload[13]];
+        @memcpy(f.buffer[offset..][0..data.len], data);
+        f.received = offset + data.len;
+        if (f.received < f.size) return d.askBlock(dev, f);
+        var end: [9]u8 = undefined;
+        end[0] = f.end_status;
+        std.mem.writeInt(u16, end[1..3], f.manufacturer_code, .little);
+        std.mem.writeInt(u16, end[3..5], f.image_type, .little);
+        std.mem.writeInt(u32, end[5..9], f.offered, .little);
+        d.ask(dev, zcl.Cluster.ota_upgrade, ota.upgrade_end_request, &end);
+      },
+      ota.upgrade_end_response => f.version = f.offered,
+      else => {},
+    }
+  }
+
+  /// A simulated device asks for the next block of the image it is taking, or a page of it.
+  pub fn askBlock(d: *Driver, dev: *const Device, f: *Firmware) void {
+    const ota = zcl.ClusterCommand.ota_upgrade;
+    var request: [18]u8 = undefined;
+    var w: std.Io.Writer = .fixed(&request);
+    w.writeByte(0x00) catch unreachable;
+    w.writeInt(u16, f.manufacturer_code, .little) catch unreachable;
+    w.writeInt(u16, f.image_type, .little) catch unreachable;
+    w.writeInt(u32, f.offered, .little) catch unreachable;
+    w.writeInt(u32, @intCast(f.received), .little) catch unreachable;
+    w.writeByte(f.max_block) catch unreachable;
+    if (f.pages) {
+      f.pages = false;
+      // A page of 256 bytes, its blocks 50 ms apart.
+      w.writeInt(u16, 256, .little) catch unreachable;
+      w.writeInt(u16, 50, .little) catch unreachable;
+      return d.ask(dev, zcl.Cluster.ota_upgrade, ota.image_page_request, w.buffered());
+    }
+    f.blocks += 1;
+    d.ask(dev, zcl.Cluster.ota_upgrade, ota.image_block_request, w.buffered());
+  }
+
+  /// A simulated device sends a command of a cluster's client side by itself, as one that asks
+  /// for a firmware image.
+  pub fn ask(
+    d: *Driver,
+    dev: *const Device,
+    cluster: u16,
+    command_id: u8,
+    payload: []const u8,
+  ) void {
+    var frame: driver.Frame = .{
+      .address = dev.nwk,
+      .profile = 0x0104,
+      .cluster = cluster,
+      .source_endpoint = 1,
+      .destination_endpoint = 1,
+    };
+    var w: std.Io.Writer = .fixed(&frame.payload);
+    const header: zcl.Header = .{
+      .cluster_specific = true,
+      .from_server = false,
+      .sequence = 0x43,
+      .command = command_id,
+    };
+    header.write(&w) catch unreachable;
+    w.writeAll(payload) catch unreachable;
+    frame.len = @intCast(w.end);
+    d.post(.{ .message = frame });
   }
 
   /// A simulated device reports attributes of a cluster of its endpoint 1, the records given in

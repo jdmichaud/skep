@@ -65,6 +65,9 @@ pub const Purpose = union(enum) {
   request: requests.Request,
   /// An answer to the device, which expects none back: done once delivered, or not.
   reply,
+  /// The word to a device that the firmware update of this request waits for it, which it
+  /// answers nothing to: done once delivered, and failing as a request does.
+  notify: u32,
 };
 
 /// How an exchange ended.
@@ -272,7 +275,7 @@ pub fn sendDone(ctx: *Context, tag: u8, refused: bool) void {
 pub fn delivered(ctx: *Context, tag: u8, ok: bool) void {
   const i = find(ctx, tag) orelse return;
   const e = &ctx.exchanges.list.items[i];
-  if (e.purpose == .reply) {
+  if (e.purpose == .reply or (e.purpose == .notify and ok)) {
     _ = ctx.exchanges.list.orderedRemove(i);
     return;
   }
@@ -287,7 +290,8 @@ pub fn delivered(ctx: *Context, tag: u8, ok: bool) void {
 /// A frame from a device: the answer to its exchange, if it is one. Returns whether it was.
 pub fn answer(ctx: *Context, d: *const State.Device, frame: *const driver_layer.Frame) bool {
   for (ctx.exchanges.list.items, 0..) |e, i| {
-    if (e.device != d.ieee or e.phase == .waiting or e.phase == .sending or e.purpose == .reply) {
+    if (e.device != d.ieee or e.phase == .waiting or e.phase == .sending or e.purpose == .reply or
+      e.purpose == .notify) {
       continue;
     }
     const payload = frame.bytes();
@@ -349,7 +353,9 @@ fn miss(ctx: *Context, i: usize, error_code: c_int) void {
     }
     entry.value_ptr.silent = true;
   } else |_| {}
-  if (e.purpose == .request and !d.sleepy()) return end(ctx, i, .{ .failed = error_code });
+  if ((e.purpose == .request or e.purpose == .notify) and !d.sleepy()) {
+    return end(ctx, i, .{ .failed = error_code });
+  }
   e.phase = .waiting;
   e.due = never;
 }

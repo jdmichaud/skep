@@ -410,10 +410,10 @@ The API is in [include/skep.h](../include/skep.h).
   they are: a ZCL Default Response where a unicast frame asks for one, of
   status success for a command whether the application handles it or not
   (as zigbee-herdsman answers); reads of the coordinator's own clusters
-  (Time, see Time below; Basic, not done yet); and "no image available"
-  to OTA queries, since
-  firmware updates are not in version 1, while the query is reported as
-  a command, so that the application knows a device asks. An application
+  (Time, see Time below; Basic, not done yet); and the OTA Upgrade
+  cluster's commands (see Firmware updates below): "no image available"
+  to a query outside an update, which is reported as a command, so that
+  the application knows a device asks. An application
   could not answer them itself: the answer carries the query's sequence
   number. ZDO requests to the coordinator are answered by the dongle's
   firmware.
@@ -658,6 +658,60 @@ themselves.
   take the time zone database into libskep; giving the offset with
   daylight saving included says the same to devices, until the next
   change, after which they read the time again.
+
+### Firmware updates
+
+- A device updates its firmware as the client of the ZCL OTA Upgrade
+  cluster, of which the coordinator is the server: it asks whether there
+  is an image, then for its bytes a block at a time, checks it, and says
+  how it ended. That is standard, so it is done for every device with
+  the cluster, not per model.
+- The transfer is in libskep (`skep_update_firmware()`,
+  `src/firmware.zig`): every answer carries the sequence number of what
+  it answers and is due at once, which an application cannot do, and
+  every application would write the same. The application gives the
+  image as bytes, since libskep does no I/O, and libskep copies it: a
+  few hundred kilobytes, held for one update.
+- An update is a request: it has an id, a deadline, ends with one
+  SKEP_EVENT_REQUEST_DONE, and is canceled as any. How far it is comes
+  in SKEP_EVENT_UPDATE_PROGRESS, once per hundredth of the image at
+  most: an event per block would be thousands.
+- Only when asked: an image is given to the device the application
+  names, once. Any other query is answered "no image available", as
+  before. libskep sends Image Notify to that device so that it asks now,
+  not at its next check hours later; a sleepy one is told when it is
+  next heard from, as for any request.
+  - Not chosen: an update left pending across restarts for a device
+    that asks later. One more thing in the state, to keep and to
+    cancel; the deadline says how long to wait instead.
+  - Not chosen: several updates at once. One is simple, takes minutes
+    to an hour, and loads the network; a second is refused (-EBUSY).
+- libskep reads the image's header only, to give it to the device it is
+  for: the manufacturer code and image type the device says when it
+  asks, its hardware version and address where the image names them,
+  and a version older than the image's. The elements after the header
+  are the maker's, often encrypted and signed, and differ by vendor
+  (zigbee-herdsman's check of them fails on Sonoff's valve image, whose
+  0xF000 element is not Telink's): the device checks them itself.
+  - Not chosen for now: downgrades, and installing the same version
+    again. The ZCL allows them, few devices take them, and a flag can
+    add them.
+- The device leads, so libskep has few rules of its own. Blocks are 50
+  bytes at most, zigbee-herdsman's size, which fits a frame on any
+  route. Image Page requests are refused (the ZCL lets a server do so),
+  and devices then ask block by block. A device that started and then
+  asks nothing for an hour ends the update: Sonoff's valves, which pass
+  a part of their image to a second chip, and devices that check a
+  signature, stay silent for long. That is one rule for all, where
+  zigbee-herdsman has a time per vendor.
+- After a cancellation or a restart, a device that goes on asking for
+  blocks is told to stop (ABORT), rather than left to ask until it
+  gives up.
+- Images come from the user, as files (see skepd and skep). Looking them
+  up and downloading them, as Zigbee2MQTT does from a public index, is
+  not skepd's work nor libskep's; a separate tool can do it later.
+- The message sequence follows zigbee-herdsman's (MIT), with its notice
+  in `src/firmware.zig`.
 
 ### Sonoff
 
@@ -937,7 +991,7 @@ the entries is internal, settled with the first devices, and can change
 without affecting the API.
 
 Not in version 1: MQTT (possible later as a separate bridge speaking
-skep-protocol), OTA firmware updates, groups and scenes, Touchlink, Green
+skep-protocol), looking up and downloading firmware images, groups and scenes, Touchlink, Green
 Power, RCP drivers, and a device database like Zigbee2MQTT's.
 
 ## Testing

@@ -12,6 +12,7 @@ pub const Context = @import("Context.zig");
 const Event = @import("Event.zig");
 const State = @import("State.zig");
 const requests = @import("requests.zig");
+const firmware = @import("firmware.zig");
 const setup = @import("setup.zig");
 const readings = @import("readings.zig");
 const Profile = @import("profile.zig");
@@ -809,6 +810,25 @@ fn sendSetting(
   );
 }
 
+export fn skep_update_firmware(
+  ctx: *Context,
+  device: u64,
+  image: ?[*]const u8,
+  size: usize,
+  deadline: u64,
+  request: *u32,
+) c_int {
+  const bytes = image orelse return err(.INVAL);
+  return firmware.start(ctx, device, bytes[0..size], deadline, request);
+}
+
+export fn skep_event_get_progress(event: *const Event, done: *u32, total: *u32) c_int {
+  if (event.type != .update_progress) return err(.INVAL);
+  done.* = event.update_done;
+  total.* = event.update_total;
+  return 0;
+}
+
 export fn skep_cancel(ctx: *Context, request: u32) c_int {
   return ctx.cancel(request);
 }
@@ -1575,6 +1595,336 @@ const trvzb_attributes = [_]sim.Attribute{
   .{ .cluster = 0xfc11, .id = 0x600b, .value = .unsigned(zcl.Type.uint8, 100) },
   .{ .cluster = 0xfc11, .id = 0x600e, .value = .unsigned(zcl.Type.uint8, 0) },
 };
+
+/// A device that updates its firmware, joined and interviewed: Sonoff's valve, in what matters.
+fn updatable(devices: []sim.Device, f: *sim.Firmware) !*Context {
+  devices[0] = .{
+    .ieee = thermostat_ieee,
+    .nwk = 0x647f,
+    .manufacturer = "SONOFF",
+    .manufacturer_code = 0x1286,
+    .model = "TRVZB",
+    .input_clusters = &.{ 0x0000, 0x0001, 0x0003, 0x0201 },
+    .output_clusters = &.{ 0x000a, 0x0019 },
+    .firmware = f,
+  };
+  const ctx = try simContext(&testing.allocator, devices);
+  errdefer skep_free(ctx);
+  try openWindow(ctx);
+  ctx.driver.?.sim.device(.{ .ieee = thermostat_ieee, .nwk = 0x647f, .kind = .joined });
+  skep_event_free((try nextOfType(ctx, .device_ready)) orelse return error.TestExpectedReady);
+  return ctx;
+}
+
+/// How an update ended: its error and the device's status, and how many times it said how far
+/// it was, the last of which is kept.
+const Ended = struct {
+  error_code: c_int,
+  status: u8,
+  reports: usize = 0,
+  done: u32 = 0,
+  total: u32 = 0,
+};
+
+fn updateEnd(ctx: *Context, request: u32) !Ended {
+  var ended: Ended = .{ .error_code = 0, .status = 0 };
+  // Not every step of an update is told: a few may pass without an event.
+  var quiet: usize = 0;
+  for (0..1000) |_| {
+    try testing.expectEqual(0, skep_advance(ctx, ctx.now));
+    const event = skep_next_event(ctx) orelse {
+      quiet += 1;
+      if (quiet == 8) return error.TestExpectedDone;
+      continue;
+    };
+    quiet = 0;
+    defer skep_event_free(event);
+    switch (event.type) {
+      .update_progress => {
+        try testing.expectEqual(request, skep_event_get_request(event));
+        try testing.expectEqual(thermostat_ieee, skep_event_get_device(event));
+        var done: u32 = 0;
+        try testing.expectEqual(0, skep_event_get_progress(event, &done, &ended.total));
+        // Further each time.
+        try testing.expect(done > ended.done);
+        ended.done = done;
+        ended.reports += 1;
+      },
+      .request_done => {
+        try testing.expectEqual(request, skep_event_get_request(event));
+        var done: u32 = 0;
+        try testing.expectEqual(err(.INVAL), skep_event_get_progress(event, &done, &done));
+        ended.error_code = skep_event_get_error(event);
+        ended.status = skep_event_get_status(event);
+        return ended;
+      },
+      // What the device asks during its update is not the application's to hear.
+      .command => return error.TestUnexpectedResult,
+      else => {},
+    }
+  }
+  return error.TestExpectedDone;
+}
+
+const no_deadline = std.math.maxInt(u64);
+
+test "a device is given a firmware image, block by block, and says how far it is" {
+  var file: [2048]u8 = undefined;
+  const image = firmware.testHeader(&file, 0, &.{}, 1000);
+  for (image[56..], 0..) |*b, i| {
+    b.* = @truncate(i * 7);
+  }
+  var received: [2048]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 0x1404, .buffer = &received };
+  var devices: [1]sim.Device = undefined;
+  const ctx = try updatable(&devices, &f);
+  defer skep_free(ctx);
+
+  var request: u32 = 0;
+  try testing.expectEqual(
+    0,
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  // One at a time.
+  var other: u32 = 0;
+  try testing.expectEqual(
+    err(.BUSY),
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &other),
+  );
+  // The image is libskep's copy from here on.
+  const sent = try testing.allocator.dupe(u8, image);
+  defer testing.allocator.free(sent);
+  @memset(image, 0);
+
+  const ended = try updateEnd(ctx, request);
+  try testing.expectEqual(0, ended.error_code);
+  try testing.expectEqual(0, ended.status);
+  // The whole image, 50 bytes at a time, as the device asked.
+  try testing.expectEqual(sent.len, f.size);
+  try testing.expectEqualSlices(u8, sent, received[0..f.received]);
+  try testing.expectEqual((sent.len + 49) / 50, f.blocks);
+  try testing.expectEqual(f.blocks, ended.reports);
+  try testing.expectEqual(sent.len, ended.done);
+  try testing.expectEqual(sent.len, ended.total);
+  // Told to install it now: it runs it.
+  try testing.expectEqual(0, skep_advance(ctx, 0));
+  try testing.expectEqual(0x1409, f.version);
+  const last = ctx.driver.?.sim.sent[ctx.driver.?.sim.sent_len - 1];
+  try testing.expectEqualSlices(
+    u8,
+    &.{ 0x19, 0x43, 0x07, 0x86, 0x12, 0x07, 0x20, 0x09, 0x14, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0 },
+    last.bytes(),
+  );
+  // Another may follow.
+  try testing.expectEqual(
+    0,
+    skep_update_firmware(ctx, thermostat_ieee, sent.ptr, sent.len, no_deadline, &other),
+  );
+  // Which the device, now as new, does not take.
+  try testing.expectEqual(err(.ALREADY), (try updateEnd(ctx, other)).error_code);
+  try testing.expectEqual(0x98, f.stopped.?);
+}
+
+test "a device that takes smaller blocks, or asks for pages, gets its image all the same" {
+  var file: [1024]u8 = undefined;
+  const image = firmware.testHeader(&file, 0, &.{}, 300);
+  var received: [1024]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 1, .buffer = &received, .max_block = 32, .pages = true };
+  var devices: [1]sim.Device = undefined;
+  const ctx = try updatable(&devices, &f);
+  defer skep_free(ctx);
+  var request: u32 = 0;
+  try testing.expectEqual(
+    0,
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  const ended = try updateEnd(ctx, request);
+  try testing.expectEqual(0, ended.error_code);
+  try testing.expectEqualSlices(u8, image, received[0..f.received]);
+  try testing.expectEqual((image.len + 31) / 32, f.blocks);
+}
+
+test "an image for another device, or that the device finds wrong, is not installed" {
+  var file: [1024]u8 = undefined;
+  // For hardware versions 1 to 4.
+  const image = firmware.testHeader(&file, 0x04, &.{ 1, 0, 4, 0 }, 100);
+  var received: [1024]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 1, .buffer = &received, .hardware = 5 };
+  var devices: [1]sim.Device = undefined;
+  const ctx = try updatable(&devices, &f);
+  defer skep_free(ctx);
+  var request: u32 = 0;
+
+  const Case = struct {
+    hardware: ?u16 = 3,
+    image_type: u16 = 0x2007,
+    code: u16 = 0x1286,
+  };
+  for ([_]Case{.{ .hardware = 5 }, .{ .image_type = 0x2008 }, .{ .code = 0x1287 }}) |case| {
+    f.hardware = case.hardware;
+    f.image_type = case.image_type;
+    f.manufacturer_code = case.code;
+    f.stopped = null;
+    try testing.expectEqual(
+      0,
+      skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+    );
+    const refused = try updateEnd(ctx, request);
+    try testing.expectEqual(err(.NOEXEC), refused.error_code);
+    try testing.expectEqual(0, refused.reports);
+    try testing.expectEqual(0x98, f.stopped.?);
+  }
+
+  // Its own, which it finds wrong once it has it: INVALID_IMAGE, and it keeps what it runs.
+  f = .{ .version = 1, .buffer = &received, .hardware = 3, .end_status = 0x96 };
+  try testing.expectEqual(
+    0,
+    skep_update_firmware(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  const invalid = try updateEnd(ctx, request);
+  try testing.expectEqual(0, invalid.error_code);
+  try testing.expectEqual(0x96, invalid.status);
+  try testing.expectEqual(image.len, invalid.done);
+  try testing.expectEqual(0, skep_advance(ctx, 0));
+  try testing.expectEqual(1, f.version);
+  // Answered with a Default Response, as any command.
+  const last = ctx.driver.?.sim.sent[ctx.driver.?.sim.sent_len - 1];
+  try testing.expectEqualSlices(u8, &.{ 0x18, 0x43, 0x0b, 0x06, 0x00 }, last.bytes());
+}
+
+test "updates that cannot start are refused" {
+  var file: [1024]u8 = undefined;
+  const image = firmware.testHeader(&file, 0, &.{}, 100);
+  var received: [1024]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 1, .buffer = &received };
+  var devices: [1]sim.Device = undefined;
+  const ctx = try updatable(&devices, &f);
+  defer skep_free(ctx);
+  var request: u32 = 0;
+  const update = skep_update_firmware;
+  try testing.expectEqual(err(.NODEV), update(ctx, 1, image.ptr, image.len, no_deadline, &request));
+  try testing.expectEqual(
+    err(.INVAL),
+    update(ctx, thermostat_ieee, null, 0, no_deadline, &request),
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    update(ctx, thermostat_ieee, "not an image", 12, no_deadline, &request),
+  );
+  try testing.expectEqual(
+    err(.INVAL),
+    update(ctx, thermostat_ieee, image.ptr, image.len - 1, no_deadline, &request),
+  );
+  try testing.expectEqual(
+    err(.FBIG),
+    update(ctx, thermostat_ieee, image.ptr, firmware.max_image_size + 1, no_deadline, &request),
+  );
+  // An image for one device, by its address: not this one.
+  var named: [1024]u8 = undefined;
+  const other = firmware.testHeader(&named, 0x02, &.{ 1, 2, 3, 4, 5, 6, 7, 8 }, 100);
+  try testing.expectEqual(
+    err(.NOEXEC),
+    update(ctx, thermostat_ieee, other.ptr, other.len, no_deadline, &request),
+  );
+  // A device without the cluster does not update this way.
+  ctx.state.?.device(thermostat_ieee).?.endpoints[0].output_clusters[1] = 0x0006;
+  try testing.expectEqual(
+    err(.OPNOTSUPP),
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  try testing.expectEqual(null, ctx.update);
+}
+
+test "an update is canceled, times out, and ends with the network" {
+  var file: [1024]u8 = undefined;
+  const image = firmware.testHeader(&file, 0, &.{}, 100);
+  var received: [1024]u8 = undefined;
+  var f: sim.Firmware = .{ .version = 1, .buffer = &received };
+  var devices: [1]sim.Device = undefined;
+  const ctx = try updatable(&devices, &f);
+  defer skep_free(ctx);
+  var request: u32 = 0;
+  const update = skep_update_firmware;
+  const sim_driver = &ctx.driver.?.sim;
+
+  // Canceled once the device was told: it asks which image, and there is none.
+  try testing.expectEqual(
+    0,
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  try testing.expectEqual(0, skep_cancel(ctx, request));
+  try testing.expectEqual(err(.NOENT), skep_cancel(ctx, request));
+  try testing.expectEqual(err(.CANCELED), (try updateEnd(ctx, request)).error_code);
+  skep_event_free((try nextOfType(ctx, .command)) orelse return error.TestExpectedCommand);
+  try testing.expectEqual(0, skep_advance(ctx, 0));
+  try testing.expectEqual(0x98, f.stopped.?);
+  f.stopped = null;
+  // A device that goes on with an image libskep no longer gives is told to stop, and that is
+  // reported, as what devices ask by themselves is.
+  f.offered = 0x1409;
+  sim_driver.askBlock(&devices[0], &f);
+  const asked = (try nextOfType(ctx, .command)) orelse return error.TestExpectedCommand;
+  defer skep_event_free(asked);
+  try testing.expectEqual(0, skep_advance(ctx, 0));
+  try testing.expectEqual(0x95, f.stopped.?);
+
+  // A device that started, then asks nothing for an hour: given up.
+  f = .{ .version = 1, .buffer = &received, .stalls = true };
+  try testing.expectEqual(
+    0,
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  for (0..6) |_| {
+    try testing.expectEqual(0, skep_advance(ctx, 0));
+    try testing.expectEqual(null, skep_next_event(ctx));
+  }
+  try testing.expectEqual(image.len, f.size);
+  var deadline: u64 = 0;
+  try testing.expectEqual(1, skep_next_deadline(ctx, &deadline));
+  try testing.expectEqual(firmware.silence_time, deadline);
+  try testing.expectEqual(0, skep_advance(ctx, firmware.silence_time - 1));
+  try testing.expectEqual(null, skep_next_event(ctx));
+  try testing.expectEqual(0, skep_advance(ctx, firmware.silence_time));
+  try testing.expectEqual(err(.TIMEDOUT), (try updateEnd(ctx, request)).error_code);
+
+  // One that is not there: it cannot be told.
+  devices[0].silent = true;
+  try testing.expectEqual(
+    0,
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  try testing.expectEqual(err(.HOSTUNREACH), (try updateEnd(ctx, request)).error_code);
+  // A sleepy one is told when it is next heard from, or not at all once the deadline passes.
+  ctx.state.?.device(thermostat_ieee).?.node.?.rx_on_when_idle = false;
+  const soon = ctx.now + 5000;
+  try testing.expectEqual(0, update(ctx, thermostat_ieee, image.ptr, image.len, soon, &request));
+  try testing.expectEqual(0, skep_advance(ctx, soon - 1));
+  try testing.expectEqual(null, skep_next_event(ctx));
+  try testing.expectEqual(0, skep_advance(ctx, soon));
+  try testing.expectEqual(err(.TIMEDOUT), (try updateEnd(ctx, request)).error_code);
+  // Heard from, it is told, and updates.
+  f = .{ .version = 1, .buffer = &received };
+  try testing.expectEqual(
+    0,
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  try testing.expectEqual(0, skep_advance(ctx, ctx.now));
+  try testing.expectEqual(null, skep_next_event(ctx));
+  devices[0].silent = false;
+  sim_driver.report(&devices[0], 0x0201, &.{ 0x00, 0x00, 0x29, 0x34, 0x08 });
+  try testing.expectEqual(0, (try updateEnd(ctx, request)).error_code);
+
+  // The network stops: so does the update.
+  f = .{ .version = 1, .buffer = &received, .stalls = true };
+  try testing.expectEqual(
+    0,
+    update(ctx, thermostat_ieee, image.ptr, image.len, no_deadline, &request),
+  );
+  try testing.expectEqual(0, skep_advance(ctx, ctx.now));
+  try testing.expectEqual(0, skep_stop(ctx));
+  try testing.expectEqual(err(.CANCELED), (try updateEnd(ctx, request)).error_code);
+  try testing.expectEqual(null, ctx.update);
+}
 
 test "a Sonoff valve has Sonoff's settings, and its model's calibration range" {
   var devices = [_]sim.Device{.{
@@ -2729,6 +3079,7 @@ test {
   _ = @import("profile.zig");
   _ = @import("vendors.zig");
   _ = @import("vendors/sonoff.zig");
+  _ = @import("firmware.zig");
   _ = @import("clock.zig");
   _ = @import("schedule.zig");
   _ = @import("driver/driver.zig");
