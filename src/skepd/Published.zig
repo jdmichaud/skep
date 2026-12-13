@@ -83,7 +83,9 @@ pub fn sync(p: *Published, protocol: *Protocol) void {
     p.all = false;
     var count: usize = 0;
     _ = c.skep_get_devices(protocol.ctx, null, 0, &count);
-    const devices = a.alloc(u64, count) catch return p.later();
+    // Not in the arena, which is reset after each device.
+    const devices = p.gpa.alloc(u64, count) catch return p.later();
+    defer p.gpa.free(devices);
     _ = c.skep_get_devices(protocol.ctx, devices.ptr, devices.len, &count);
     const known = devices[0..@min(count, devices.len)];
     // Those gone, removed from the network.
@@ -285,4 +287,49 @@ test "a device is published once it joins, with its readings and its name, until
   }
   try testing.expectEqual(null, published.bus.get(device, device_interface, "Address"));
   try testing.expectEqual(0, published.devices.count());
+}
+
+test "every device is published, and nothing else" {
+  const sim = TestBench.libskep_internal.sim;
+  const zcl = TestBench.libskep_internal.zcl;
+  const bulbs = [_]u64{ 0xc4d7fdba7b600000, 0xc4d7fdba6c650000, 0xc4d7fdba11220000 };
+  var devices: [bulbs.len]sim.Device = undefined;
+  for (&devices, bulbs, 0..) |*d, ieee, i| {
+    d.* = .{
+      .ieee = ieee,
+      .nwk = 0x6440 + @as(u16, @intCast(i)),
+      .model = "3RCB02070Z",
+      .input_clusters = &.{ 0x0000, 0x0006 },
+      .attributes = &.{.{
+        .cluster = 0x0006,
+        .id = 0x0000,
+        .value = .unsigned(zcl.Type.boolean, 1),
+      }},
+    };
+  }
+  var bench: TestBench = undefined;
+  try bench.initWith(&devices);
+  defer bench.deinit();
+  var published: Published = try .init(testing.allocator, "unix:path=/nonexistent/bus");
+  defer published.deinit();
+  bench.published = &published;
+  var buffer: [16384]u8 = undefined;
+  bench.ask("{\"id\": 1, \"method\": \"permit_join\", \"params\": {\"seconds\": 254}}\n");
+  for (devices) |d| {
+    bench.sim().device(.{ .ieee = d.ieee, .nwk = d.nwk, .kind = .joined });
+  }
+  for (0..12) |_| {
+    bench.pump();
+  }
+  _ = bench.received(&buffer);
+  try testing.expectEqual(bulbs.len, published.devices.count());
+  for (bulbs) |ieee| {
+    var path: [root.len + 32]u8 = undefined;
+    var address: [16]u8 = undefined;
+    _ = try std.fmt.bufPrint(&address, "{x:0>16}", .{ ieee });
+    try testing.expectEqualStrings(
+      &address,
+      published.bus.get(pathOf(&path, ieee), device_interface, "Address").?.string,
+    );
+  }
 }
